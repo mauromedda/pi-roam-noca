@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { keysyms, pause } from "../keys.ts";
+import { type RelayEnd, RfbRelay, vncResponse } from "../rfb.ts";
+import { Screens, screenOf } from "../screens.ts";
+
+const VERSION = Buffer.from("RFB 003.008\n");
+function relay(control: boolean) {
+	const vm: Buffer[] = [];
+	const page: Buffer[] = [];
+	const ends: RelayEnd[] = [];
+	const at = new RfbRelay({
+		password: "secret-long",
+		control,
+		toVm: (b) => vm.push(Buffer.from(b)),
+		toPage: (b) => page.push(Buffer.from(b)),
+		end: (why) => ends.push(why),
+	});
+	const drain = (from: Buffer[]) => Buffer.concat(from.splice(0));
+	return { at, ends, vm: () => drain(vm), page: () => drain(page) };
+}
+function opened(control: boolean) {
+	const r = relay(control);
+	r.at.fromVm(VERSION);
+	r.at.fromVm(Uint8Array.of(2, 1, 2));
+	r.at.fromVm(Buffer.alloc(16, 7));
+	r.at.fromVm(Buffer.alloc(4));
+	r.at.fromPage(VERSION);
+	r.at.fromPage(Uint8Array.of(1));
+	r.at.fromPage(Uint8Array.of(0)); // asks for an exclusive session
+	return r;
+}
+
+it("answers VNC's challenge as the reference DES vector does", () => {
+	// VNC reverses each key byte's bits: this password is DES key 0x0123456789abcdef.
+	const password = Buffer.from([0x80, 0xc4, 0xa2, 0xe6, 0x91, 0xd5, 0xb3, 0xf7]).toString("latin1");
+	assert.equal(vncResponse(Buffer.from("4e6f772069732074", "hex"), password).toString("hex"), "3fa40e8a984d4815");
+});
+
+it("signs in itself: the page sees no challenge, and a wrong password ends before the page starts", () => {
+	const r = opened(false);
+	assert.deepEqual(r.ends, []);
+	assert.deepEqual(
+		r.vm(),
+		Buffer.concat([VERSION, Uint8Array.of(2), vncResponse(Buffer.alloc(16, 7), "secret-long"), Uint8Array.of(1)]),
+	);
+	assert.deepEqual(r.page(), Buffer.concat([VERSION, Uint8Array.of(1, 1), Buffer.alloc(4)]));
+	const bad = relay(false);
+	bad.at.fromVm(Buffer.concat([VERSION, Uint8Array.of(1, 2), Buffer.alloc(16), Uint8Array.of(0, 0, 0, 1)]));
+	assert.deepEqual(bad.ends, ["auth"]);
+	assert.equal(bad.page().length, 0);
+});
+
+it("passes input only to someone in control, whatever way the page cuts its messages", () => {
+	const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 97]);
+	const click = Buffer.from([5, 1, 0, 9, 0, 9]);
+	const update = Buffer.from([3, 1, 0, 0, 0, 0, 0, 16, 0, 9]);
+	const text = Buffer.concat([Buffer.from([6, 0, 0, 0, 0, 0, 0, 3]), Buffer.from("abc")]);
+	const size = Buffer.concat([Buffer.from([251, 0, 4, 0, 3, 0, 1, 0]), Buffer.alloc(16)]);
+	const power = Buffer.from([250, 0, 1, 2]);
+	// Tight, then wider pointers, clipboards and keys by position: only the first is offered to the VM.
+	const encodings = Buffer.from([
+		2, 0, 0, 4, 0, 0, 0, 7, 0xff, 0xff, 0xfe, 0xc4, 0xc0, 0xa1, 0xe5, 0xce, 0xff, 0xff, 0xfe, 0xfe,
+	]);
+	const all = Buffer.concat([key, text, click, size, update, power, encodings]);
+	const tight = Buffer.from([2, 0, 0, 1, 0, 0, 0, 7]);
+	for (const step of [1, 5, all.length]) {
+		for (const [control, expected] of [
+			[false, Buffer.concat([update, tight])],
+			[true, Buffer.concat([key, click, update, tight])],
+		] as const) {
+			const r = opened(control);
+			r.vm();
+			for (let i = 0; i < all.length; i += step) r.at.fromPage(all.subarray(i, i + step));
+			assert.deepEqual(r.vm(), expected);
+			assert.deepEqual(r.ends, []);
+		}
+	}
+	for (const message of [[7], [255, 0], [6, 0, 0, 0, 0x7f, 0, 0, 0], [2, 0, 0xff, 0xff]]) {
+		const r = opened(true);
+		r.vm();
+		r.at.fromPage(Buffer.from(message));
+		r.at.fromPage(key);
+		assert.deepEqual([r.ends, r.vm().length], [["protocol"], 0]);
+	}
+});
+
+it("reads the screen's address from NOCA's record, and nothing shaped like an option or a command", () => {
+	const record = (vnc: string) =>
+		`NAME          vm1\nSSH_PASSWORD  other\nVNC           ${vnc}\nVNC_PASSWORD  s3cret\nNOVNC  x\n`;
+	assert.deepEqual(screenOf(record("192.0.2.8:5901")), { host: "192.0.2.8", port: 5901, password: "s3cret" });
+	for (const vnc of ["-oProxy:1", "host", "$(id):1", "a b:1"]) assert.equal(screenOf(record(vnc)), undefined);
+});
+
+it("turns pasted text into keys: characters, line breaks and tabs, without a final line break", () => {
+	assert.deepEqual(keysyms("aZ9@\r\n\tè€\n"), [0x61, 0x5a, 0x39, 0x40, 0xff0d, 0xff09, 0xe8, 0x010020ac]);
+	assert.deepEqual(keysyms("\u0000\u001b\u007f\u0085"), []); // no control characters
+	assert.deepEqual(keysyms("𝒳"), [0x0101d4b3]);
+	assert.ok(pause(0x61) < pause(0xe8));
+});
+
+it("retires only the changed desktop's live sockets and outstanding tickets", () => {
+	const screens = new Screens();
+	const id = screens
+		.admit({ thing: "first", binding: "a" } as never)
+		.split("/")
+		.at(-1)!;
+	const closed: string[] = [];
+	const leave = screens.enter("first", "a", () => {
+		closed.push("first");
+		leave!();
+	});
+	screens.enter("second", "a", () => closed.push("second"));
+	screens.drop("first", "a");
+	assert.deepEqual(closed, []);
+	screens.drop("first", "b");
+	assert.equal(screens.take(id), undefined);
+	assert.deepEqual(closed, ["first"]);
+	screens.drop("second");
+	assert.deepEqual(closed, ["first", "second"]);
+});

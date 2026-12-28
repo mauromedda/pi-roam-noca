@@ -1,0 +1,65 @@
+{
+	"name": "pi-roam-noca",
+	"version": "0.12.1",
+	"description": "Pick a desktop on this or another machine of your Pi. Hand tasks to NVIDIA NOCA, answer its questions and watch live where available.",
+	"keywords": [
+		"pi-roam-plugin",
+		"nvidia",
+		"noca",
+		"computer-use"
+	],
+	"license": "MIT",
+	"author": "Mauro Medda",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mauromedda/pi-roam-noca.git"
+	},
+	"homepage": "https://github.com/mauromedda/pi-roam-noca#readme",
+	"bugs": "https://github.com/mauromedda/pi-roam-noca/issues",
+	"files": [
+		"noca/*.ts",
+		"noca/*.tsx",
+		"noca/*.css",
+		"noca/*.md",
+		"noca/plugin.json",
+		"bin/install-skills.mjs",
+		"prompts/*.md",
+		"skills/*/SKILL.md",
+		"skills/noca-model/smoke.py",
+		"NOTICE.md",
+		"SECURITY.md"
+	],
+	"type": "module",
+	"exports": {
+		"./contract": "./noca/contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.3.5",
+		"@earendil-works/pi-roam": "1.12.0",
+		"@testing-library/dom": "10.4.2",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
+	},
+	"scripts": {
+		"format": "biome check --write .",
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=1 --test-timeout=120000 \"noca/test/*.test.ts\" && python3 -B noca/test/smoke_test.py",
+		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-concurrency=1 --test-timeout=120000 --test-force-exit \"noca/test/*.test.tsx\"",
+		"pictures": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit noca/test/pictures.tsx",
+		"skills": "node bin/install-skills.mjs"
+	},
+	"chord": {
+		"plugins": [
+			"noca"
+		]
+	},
+	"dependencies": {
+		"@novnc/novnc": "1.5.0"
+	}
+}

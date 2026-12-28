@@ -1,0 +1,35 @@
+name: Bug report
+description: Something failed or behaved differently than expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Omit keys, addresses, account names, screenshots of real work, and raw logs.
+        For a security problem, use **Security → Report a vulnerability** instead.
+  - type: textarea
+    id: setup
+    attributes:
+      label: What are you running?
+      description: Plugin version or commit, Pi Roam and NOCA versions, Native or Codex, OS on each side, virtual or existing desktop, local or remote connection, browser if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this safely?
+      description: Please use made-up data. Don't repeat an action that may already have taken effect.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the state shown in Pi and any relevant timings or sanitized error text.
+    validations:
+      required: true

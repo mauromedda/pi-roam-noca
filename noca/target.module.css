@@ -1,0 +1,576 @@
+/* The NOCA target's page: its name, the live desktop, the tasks, a check of the target and the technical details.
+   Elanor's tokens only. The pane is the query container: the look follows its width, never the window's. */
+
+.pane {
+	position: relative;
+	height: 100%;
+	container-type: inline-size;
+}
+.page {
+	overflow: auto;
+	height: 100%;
+	padding: var(--semantic-dimension-space-padding-large);
+	box-sizing: border-box;
+}
+.layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-medium);
+	max-inline-size: var(--semantic-dimension-size-max-width-content-large);
+	margin-inline: auto;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+/* A wide pane: the desktop beside its tasks. The last row takes what the tasks are taller by. */
+@container (inline-size >= 52rem) {
+	.layout:has(> .tasks) {
+		grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+		grid-template-rows: auto auto auto auto 1fr;
+		column-gap: var(--semantic-dimension-space-gap-large);
+	}
+	.header {
+		grid-column: 1 / -1;
+	}
+	.stage,
+	.health,
+	.details {
+		grid-column: 1;
+	}
+	.tasks {
+		grid-column: 2;
+		grid-row: 2 / -1;
+	}
+}
+
+/* The header: what this target is, and how it is reached. */
+.header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+}
+.mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-icon-on-secondary-fill-information);
+}
+.names {
+	flex: 1;
+	min-inline-size: 0;
+}
+.name {
+	margin: 0;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-heading-app-5);
+	letter-spacing: var(--semantic-typography-heading-app-5-letter-spacing);
+}
+.where,
+.meta,
+.hint,
+.id,
+.say {
+	margin: 0;
+	overflow-wrap: anywhere;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.meta {
+	font-variant-numeric: tabular-nums;
+}
+/* A chip's mark takes its state's hue; its words say the state. */
+.tone[data-tone="positive"] {
+	color: var(--semantic-color-icon-on-secondary-fill-positive);
+}
+.tone[data-tone="warning"] {
+	color: var(--semantic-color-icon-on-secondary-fill-warning);
+}
+.tone[data-tone="negative"] {
+	color: var(--semantic-color-icon-on-secondary-fill-negative);
+}
+.label {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+/* The stage: the desktop's place. Closed, it invites; open, it is the picture under its toolbar. */
+.stage {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+.invite {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	aspect-ratio: 16 / 9;
+	padding: var(--semantic-dimension-space-padding-xx-large) var(--semantic-dimension-space-padding-x-large);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-surface);
+	text-align: center;
+}
+/* The live card already identifies the desktop. Keep the question and task close to the controls. */
+.chat .invite {
+	aspect-ratio: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+.inviteIcon {
+	color: var(--semantic-color-icon-warning);
+}
+.inviteTitle {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-5);
+	letter-spacing: var(--semantic-typography-heading-app-5-letter-spacing);
+}
+.inviteText,
+.inviteEnded {
+	max-inline-size: var(--semantic-dimension-size-max-width-popover);
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	text-wrap: balance;
+}
+.inviteEnded {
+	color: var(--semantic-color-text-primary);
+}
+.inviteActions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-control-gap-medium);
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.screen {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	inline-size: 100%;
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-surface);
+	transition: border-color var(--semantic-transition-feedback);
+}
+.screen:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+/* In control: the frame says so too, beside the words in its toolbar. */
+.screen[data-control] {
+	border-color: var(--semantic-color-border-warning);
+}
+.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-large);
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-x-small);
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	box-sizing: border-box;
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+.liveState {
+	display: flex;
+	flex: 1;
+	min-inline-size: 0;
+}
+.modes,
+.ends {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+.ends {
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+.modes:empty {
+	display: none;
+}
+/* A narrow pane: the buttons with words get a row of their own, under the state and the two icons. */
+@container (inline-size < 28rem) {
+	.modes {
+		order: 1;
+		flex-basis: 100%;
+		padding-block-end: var(--semantic-dimension-space-padding-xx-small);
+	}
+}
+.liveDot {
+	inline-size: var(--semantic-dimension-space-gap-small);
+	block-size: var(--semantic-dimension-space-gap-small);
+	margin: auto;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: currentColor;
+	animation: pulse calc(2 * var(--semantic-transition-pulse-duration)) ease-in-out infinite;
+}
+@keyframes pulse {
+	50% {
+		opacity: var(--semantic-number-opacity-pulse);
+	}
+}
+.viewport {
+	position: relative;
+	background: var(--semantic-color-background-fill-secondary);
+}
+.picture {
+	inline-size: 100%;
+	aspect-ratio: 16 / 9;
+	overflow: hidden;
+}
+.opening {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	color: var(--semantic-color-icon-secondary);
+	pointer-events: none;
+}
+/* The desktop instead of the page: placed on the pane, so the page's scroll neither moves nor clips it. */
+.page:has(.large) {
+	visibility: hidden;
+}
+.large {
+	visibility: visible;
+	position: absolute;
+	inset: 0;
+	border: 0;
+	border-radius: 0;
+	background: var(--semantic-color-background-canvas);
+}
+.large .viewport {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+}
+.large .picture {
+	flex: 1;
+	min-block-size: 0;
+	aspect-ratio: auto;
+}
+.pasteField {
+	margin: var(--semantic-dimension-space-padding-x-small);
+	padding: var(--semantic-dimension-space-control-padding-block-small)
+		var(--semantic-dimension-space-control-padding-inline-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-focus-ring);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	resize: none;
+}
+.pasteField:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+.pasteHidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+	pointer-events: none;
+}
+.pasteNote:empty,
+.checked:empty {
+	display: none;
+}
+.pasteNote {
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.captions {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.captions p {
+	margin: 0;
+}
+
+/* Tasks: the prompt box, the task at hand, an earlier one. */
+.tasks {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+.compose {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+.composer {
+	display: flex;
+	flex-direction: column;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	transition: border-color var(--semantic-transition-feedback);
+}
+@media (hover: hover) {
+	.composer:hover {
+		border-color: var(--semantic-color-border-primary);
+	}
+}
+.composer:focus-within {
+	border-color: var(--semantic-color-focus-ring);
+}
+.composer:has(.prompt:focus-visible) {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+.composer .prompt {
+	field-sizing: content;
+	min-block-size: 3lh;
+	max-block-size: 14lh;
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large)
+		var(--semantic-dimension-space-padding-xx-small);
+	border: 0;
+	background: transparent;
+	resize: none;
+}
+.composer .prompt:focus-visible {
+	outline: 0;
+}
+.composerFoot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large);
+}
+.unattended {
+	display: inline-flex;
+	flex: 1 0 auto;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+/* A card: the task at hand, the target's check. */
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-large);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	animation: arrive var(--semantic-transition-fade-content);
+}
+@keyframes arrive {
+	from {
+		opacity: var(--semantic-number-opacity-hidden);
+	}
+}
+.cardHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+}
+.words {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.part {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+.requests {
+	margin: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-x-large);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-code-secondary);
+}
+.actions:empty {
+	display: none;
+}
+.timing {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.timing summary {
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	cursor: pointer;
+}
+.timing ol {
+	margin: var(--semantic-dimension-space-gap-x-small) 0 0;
+	padding: 0;
+}
+.timing li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	font-variant-numeric: tabular-nums;
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.words,
+.requests,
+.checked,
+.output {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+/* The check's answer: the VM's state and its services, one a line. */
+.checked {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.services {
+	display: grid;
+	align-self: stretch;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.services li {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+.services svg {
+	flex: none;
+	color: var(--semantic-color-icon-warning);
+}
+.services [data-ready] svg {
+	color: var(--semantic-color-icon-positive);
+}
+.port {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-code-secondary);
+}
+.readiness {
+	margin-inline-start: auto;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The technical details, closed until asked for or needed. */
+.details {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+.details > div {
+	align-self: stretch;
+}
+.output {
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	box-shadow: inset 0 0 0 var(--semantic-dimension-border-width-small) var(--semantic-color-border-edge);
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.liveDot,
+	.card {
+		animation: none;
+	}
+}
+/* NOCA's question: the one thing on the page that waits for the person. */
+.ask {
+	border-color: var(--semantic-color-border-warning);
+	scroll-margin-block-start: var(--semantic-dimension-space-gap-x-large);
+}
+.ask:focus {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+.jump {
+	min-block-size: var(--semantic-dimension-size-medium);
+}
+.pending {
+	min-block-size: var(--semantic-dimension-size-large);
+	padding-inline: var(--semantic-dimension-space-padding-large);
+}
+.lead {
+	flex: none;
+	max-inline-size: 78%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+.askHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.ask .actions {
+	gap: var(--semantic-dimension-space-gap-large);
+}
+.ask .actions,
+.ask .reply {
+	scroll-margin-block-end: var(--semantic-dimension-size-x-large);
+}
+.reply {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.reply > :first-child {
+	align-self: stretch;
+}
+/* An open question has no message bubble around it: its frame is what makes it stand out. */
+.chat .askHead {
+	color: var(--semantic-color-icon-warning);
+}
+@media (pointer: coarse) {
+	.inviteActions button,
+	.composerFoot button:not([role="switch"]),
+	.actions button,
+	.reply button,
+	.pending,
+	.jump {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+.chat {
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	width: 100%;
+	max-width: 48rem;
+}
