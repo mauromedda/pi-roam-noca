@@ -334,7 +334,7 @@ export function TaskCard({
 	const { t, locale } = useMessages(messages);
 	const reading = useAction(held);
 	const card = useRef<HTMLElement>(null);
-	const { task, goal, conclusion, step, retries, retry, at } = run;
+	const { task, goal, step, retries, retry, at } = run;
 	const part = step?.match(/^(\d+)\/(\d+) (.+)$/);
 	const late = useDelayedAnswer(run);
 	const maySetAside = useAfter(run.state === "unconfirmed" ? run.at : undefined, START_CHECK_MS);
@@ -380,7 +380,7 @@ export function TaskCard({
 					{part ? t("step", part[1]!, part[2]!, part[3]!) : step}
 				</p>
 			) : (
-				now?.text && <p className={styles.say}>{t(now.text)}</p>
+				now?.text && !(run.state === "failed" && run.conclusion) && <p className={styles.say}>{t(now.text)}</p>
 			)}
 			{retries > 0 && (
 				<p className={styles.say}>
@@ -397,14 +397,7 @@ export function TaskCard({
 					)}
 				</p>
 			)}
-			{conclusion && (
-				<div className={styles.part}>
-					<h4 className={styles.label}>{t("result")}</h4>
-					<p className={styles.words} data-noca-result="" data-selectable="">
-						{conclusion}
-					</p>
-				</div>
-			)}
+			<Result run={run} heading />
 			<TaskActions
 				key={run.task}
 				task={maySetAside ? run.task : (run.first ?? run.task)}
@@ -438,6 +431,33 @@ export function TaskCard({
 				</ol>
 			</details>
 		</article>
+	);
+}
+
+/** The last step of a failed task is not a checked result. Render both as plain desktop text. */
+export function Result({ run, heading }: { run: Pick<Run, "state" | "conclusion" | "partial">; heading?: boolean }) {
+	const { t } = useMessages(messages);
+	const { state, conclusion, partial } = run;
+	const failed = state === "failed";
+	return (
+		<>
+			{conclusion && (
+				<div className={styles.part}>
+					{heading && !failed && <h4 className={styles.label}>{t("result")}</h4>}
+					<p className={styles.words} data-noca-result="" data-selectable="">
+						{failed ? t("explainFailure", conclusion) : conclusion}
+					</p>
+				</div>
+			)}
+			{failed && partial && (
+				<div className={styles.part}>
+					<h4 className={styles.label}>{t("partialNotice")}</h4>
+					<p className={styles.words} data-selectable="">
+						{partial}
+					</p>
+				</div>
+			)}
+		</>
 	);
 }
 

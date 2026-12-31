@@ -58,6 +58,10 @@ const Profiles = nocaPlugin.thingValue(Target, "profiles", {
 type Ctx = CallCtx<PiRoamPrincipal>;
 const AskEveryStep = nocaPlugin.thingValue(Target, "ask-every-step", { version: 1, schema: bool(), empty: false });
 const TIME_LIMIT = "A page step failed. NOCA does not start another attempt after 10 minutes.";
+const findings = ({ state, conclusion, partial }: Pick<Reading, "state" | "conclusion" | "partial">) => ({
+	...(conclusion ? { conclusion } : {}),
+	...(state === "failed" && partial ? { partial } : {}),
+});
 const askable = (state: string) => WAITING.has(state) || state === "paused" || state === "interrupted";
 const sameRequest = (q: NonNullable<Run["question"]>, other?: Run["question"]) =>
 	q.id === other?.id &&
@@ -82,11 +86,12 @@ const watching = (run: KeptRun) =>
 		(WAITING.has(run.state) && !run.question));
 const stage = (stage: Stage["stage"]): Stage => ({ stage, at: Date.now() });
 export const Runs = nocaPlugin.thingValue(Target, "run", {
-	version: 5,
+	version: 6,
 	schema: union([KeptRun, nul()]),
 	empty: null,
 	migrate: (old, from) => {
 		if (!old) return null;
+		if (from === 5) return old as KeptRun; // Existing runs and pending news have no partial result.
 		// No original sandbox ID before 0.12. Preserve results but never invite an answer or resume.
 		if (from === 4) return { ...(old as KeptRun), question: null };
 		const { news, answers, agreed, ...run } = old as KeptRun & {
@@ -173,7 +178,7 @@ export default defineFacet((host) => {
 				if (!run && open?.binding && !ENDED.has(open.state)) run = open;
 				if (run && run.binding !== binding) {
 					if (run.binding && same(run)) {
-						const { sending: _, ...rest } = run;
+						const { sending: _, partial: _partial, ...rest } = run;
 						const moved = { ...rest, state: "moved", question: null };
 						await save(ENDED.has(run.state) ? moved : withNews(moved), ctx);
 						follow(ctx);
@@ -210,6 +215,10 @@ export default defineFacet((host) => {
 				return run;
 			}
 			const same = (run: KeptRun) => run.task === current().task && run.at === current().at;
+			const guard = (run?: KeptRun) => ({
+				binding: run?.binding,
+				current: () => !!run && same(run) && run.binding === current().binding,
+			});
 			const agentOf = (ctx: Ctx, conversation?: Agent["conversation"]): Agent | undefined =>
 				ctx.principal?.kind === "worker" && conversation
 					? { session: ctx.principal.session, conversation, workspace }
@@ -334,7 +343,7 @@ export default defineFacet((host) => {
 				if (!at || !same(run)) return;
 				const started = Date.now();
 				const final = started - run.at >= START_CHECK_MS;
-				const seen = await status(at.profile, at.cli, run.task).catch((error) => {
+				const seen = await status(at.profile, at.cli, run.task, guard(run)).catch((error) => {
 					if (final && error instanceof TaskNotFound) return { state: "notReceived", hadInput: false };
 				});
 				if (!seen) {
@@ -364,8 +373,8 @@ export default defineFacet((host) => {
 				const request = sending?.question.id;
 				// A later reader must not borrow a pending snapshot started before the uncertainty deadline.
 				const later = sending && Date.now() > sending.until;
-				const key = JSON.stringify([where(profile), task, run?.at, cursor, request, later]);
-				return follower.read(key, () => status(profile, cli, task, { cursor, request }));
+				const key = JSON.stringify([where(profile), task, run?.binding, run?.at, cursor, request, later]);
+				return follower.read(key, () => status(profile, cli, task, { cursor, request, ...guard(run) }));
 			}
 			async function stopped(run: KeptRun, ctx: Ctx) {
 				const { profile, cli } = run.binding ? await checked(ctx, run) : reach(ctx);
@@ -418,7 +427,7 @@ export default defineFacet((host) => {
 					});
 					return;
 				}
-				const { conclusion: _, step: __, cursor: ___, ...rest } = run;
+				const { conclusion: _, partial: _partial, step: __, cursor: ___, ...rest } = run;
 				const { step, cursor } = seen;
 				const conclusion = seen.recovery && expired(run.started) ? TIME_LIMIT : seen.conclusion;
 				// A delayed snapshot after a successful respond must not reopen an answered question.
@@ -457,6 +466,7 @@ export default defineFacet((host) => {
 					...(cursor ? { cursor } : {}),
 					...(step && !ENDED.has(state) ? { step } : {}),
 					...(conclusion ? { conclusion } : {}),
+					...(state === "failed" && seen.partial ? { partial: seen.partial } : {}),
 				};
 				await save(asked || over ? withNews(next) : next, ctx);
 			}
@@ -480,6 +490,7 @@ export default defineFacet((host) => {
 							seen.question?.id !== run.question?.id ||
 							seen.step !== run.step ||
 							seen.conclusion !== run.conclusion ||
+							seen.partial !== run.partial ||
 							seen.recovery;
 					if (
 						same(run) &&
@@ -589,8 +600,8 @@ export default defineFacet((host) => {
 					if (!run && task === undefined) return { state: "idle", details: "" };
 					if (task !== undefined && task !== run?.task && task !== run?.first) {
 						const route = await inTurn(() => checked(ctx, run ?? undefined));
-						const { state, conclusion } = await snapshot(task, ctx, undefined, false, route);
-						return { state, details: task, ...(conclusion ? { conclusion } : {}) };
+						const seen = await snapshot(task, ctx, undefined, false, route);
+						return { state: seen.state, details: task, ...findings(seen) };
 					}
 					const before = current();
 					const first = before.first ?? before.task;
@@ -607,18 +618,24 @@ export default defineFacet((host) => {
 						const attempt = replaced
 							? (now.outbox.findLast((item) => item.task === first && !item.question)?.attempt ?? before.task)
 							: now.task;
-						const { state, conclusion } = replaced
+						const seen = replaced
 							? await snapshot(attempt, ctx, undefined, false, await inTurn(() => checked(ctx, before)))
 							: now;
+						const { state } = seen;
 						if (starter && ended(state) && state !== "notReceived" && state !== "setAside")
 							await inTurn(async () => {
 								const run = current();
+								// A historical reread has no finding. Leave richer news for the starter.
 								const read = (item: Pending) =>
-									item.attempt === attempt && !item.question && item.state === state;
+									item.task === first &&
+									item.attempt === attempt &&
+									!item.question &&
+									item.state === state &&
+									(!item.partial || item.partial === seen.partial);
 								if (run.outbox.some(read))
 									await kept.update(() => ({ ...run, outbox: run.outbox.filter((item) => !read(item)) }), ctx);
 							});
-						if (replaced) return { state, details: first, ...(conclusion ? { conclusion } : {}) };
+						if (replaced) return { state, details: first, ...findings(seen) };
 						const { goal, label, step, question, stages } = now;
 						return {
 							state,
@@ -627,7 +644,7 @@ export default defineFacet((host) => {
 							...(label ? { label } : {}),
 							stages,
 							...(step ? { step } : {}),
-							...(conclusion ? { conclusion } : {}),
+							...findings(seen),
 							...(question ? { question } : {}),
 						};
 					} finally {
@@ -641,7 +658,7 @@ export default defineFacet((host) => {
 						const run = current();
 						const at = await checked(ctx, run);
 						// NOCA also acknowledges a repeat of an already consumed answer. Never send that repeat.
-						const live = await status(at.profile, at.cli, task, { request: question });
+						const live = await status(at.profile, at.cli, task, { request: question, ...guard(run) });
 						await checked(ctx, run, at);
 						if (live.receipt !== "pending" || !askable(live.state) || !sameRequest(q, live.question)) {
 							await record(run, live, ctx);
@@ -672,7 +689,10 @@ export default defineFacet((host) => {
 								() => false,
 								() => true,
 							);
-							const after = await status(at.profile, at.cli, task, failed ? { request: question } : {});
+							const after = await status(at.profile, at.cli, task, {
+								request: failed ? question : undefined,
+								...guard(current()),
+							});
 							await checked(ctx, current(), at);
 							if (failed && !(await receipt(current(), after, ctx))) throw cliFailure();
 							const { sending: _, ...rest } = current();

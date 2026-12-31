@@ -29,7 +29,9 @@ The desktop is a separate choice, made in NOCA:
 | macOS | Apple Silicon | Apple Silicon, signed in and unlocked |
 | Windows | only inside WSL2 | amd64, signed in and unlocked |
 
-**Tested so far:** NOCA on Ubuntu, reached over SSH, with a virtual Ubuntu desktop on the same machine. Automated tests simulate two NOCA accounts, including a stalled machine, and use fixtures for Windows and macOS desktops. Everything else in this section follows from [NVIDIA's requirements](https://github.com/NVIDIA/NOCA/blob/v0.0.2/hosted_docs/docs/quickstart/requirements.mdx) and the way the plugin is built, and has not been tried with a real NOCA.
+**Tested with real NOCA:** Native on Ubuntu over SSH, controlling a virtual Ubuntu desktop on the same host. In a live test with plugin 0.12.2, NOCA browsed a public site and returned an Italian summary to the Pi chat that started the task.
+
+The table lists [NVIDIA's requirements](https://github.com/NVIDIA/NOCA/blob/v0.0.2/hosted_docs/docs/quickstart/requirements.mdx). Automated tests simulate multiple hosts and Windows and macOS desktops. See [which setups we tested](https://github.com/mauromedda/pi-roam-noca#tested-and-not-tested) before choosing a configuration.
 
 **Can I watch?** NOCA sets up VNC on the virtual Ubuntu desktops it creates. For an existing computer, including a local desktop, watch and take control at that computer instead. Pause any running task first. You can still follow the task, answer questions and stop it in Pi.
 
@@ -82,6 +84,7 @@ Opening an idle panel starts no task or live view. Opening a session or panel ca
 
 - **New task:** describe the goal and press **Start task**. While NOCA works, the box is hidden and keeps your draft. Never include secrets: the goal becomes a command argument and NOCA stores it.
 - **The task's card** shows the state in words, the current step and the result (up to 8,000 characters). **Timing** holds the task's ID and how long each stage took. Logs, screenshots and model messages are not imported. A result can still contain what was on the desktop, so treat it as untrusted and share the target only with people who may read it.
+- **Failed:** the card and chat explain common errors. When Pi can identify the last completed step, it can show that step's finding separately (up to 8,000 characters). The task still counts as failed. Verify the finding before relying on it.
 - **Pause, Resume, Stop task and Start again** appear when they apply. Stopping doesn't undo what was already done.
 - **Not confirmed** means Pi lost the reply or restarted during submission. Pi checks the original task ID for five minutes and again on reopening. If it finds the task, it follows it, including any question. Use **Refresh** to check again. After five minutes only a successful read of the Native task database on Linux can prove **NOCA never received this task**. A CLI error cannot: the database itself may be missing.
 - **Set aside** is available after five minutes if the start is still uncertain. Check the desktop first: NOCA may still be working. Only a person who can manage the target can confirm this. Pi stops tracking the task without sending anything to NOCA. Both setting it aside and proving it absent notify the starting agent and open the new task box. Neither resends the goal.
@@ -115,6 +118,8 @@ By default NOCA works on its own: it opens pages, searches, reads, fills in sear
 **Failed steps.** Pages change while NOCA works, and a click may miss its element. NOCA 0.0.2 then stops, because it can't tell whether the action happened, and can't go on without asking before every step. So the plugin starts the same task again as a new attempt, at most twice. It doesn't do so after ten minutes, when the same step fails twice in the same way, or after **any** answer from a person, including one given outside Pi: the failed step might be the one that was allowed. The task is then **Stuck** and a person decides.
 
 **Following a task.** On Linux with Native, the plugin reads the state with a read-only SQLite query inside the sandbox, through NOCA's OpenShell gateway, and waits there for a change. On the tested Ubuntu server that took under a second, against 9 to 12 for `noca task status`. On macOS or with Codex, the plugin uses NOCA’s CLI. Missing Python 3, another database schema or any doubt also means using the CLI. Starting, answering, pausing, resuming and stopping always use the CLI and its confirmations. Every target is followed on its own, also with the panel closed. After a restart of Pi this continues once someone opens a session or panel that shows the target. One task runs at a time per target; the plugin can't prevent another NOCA client from starting one at the same moment.
+
+**Unchecked findings.** For a failed task, the Native SQLite reader uses step revisions to identify the last completed step. The CLI lists steps by ID instead. Pi reads `task result` only if `task status` shows exactly one completed step on the current attempt. It keeps only that step’s conclusion, and only if the task revision, step ID and original desktop still match. If several steps completed, the CLI cannot tell which finished last, so Pi omits the finding.
 
 ## The live desktop
 

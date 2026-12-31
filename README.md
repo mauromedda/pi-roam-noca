@@ -23,7 +23,8 @@ The simulated live view serves a still from NOCA's browser on IANA's public site
   and a desktop without personal files or signed-in accounts. **Asking before a lasting action is a rule for
   the model, not a lock.** Read [Security](SECURITY.md) before sharing access.
 
-The machine running NOCA and the desktop it controls need not be the same computer.
+The machine running NOCA and the desktop it controls need not be the same computer. The table lists NVIDIA's
+platform requirements. We [tested the plugin with real NOCA on Ubuntu](#tested-and-not-tested).
 
 | System | Can run the NOCA CLI | Can be the desktop |
 | --- | --- | --- |
@@ -142,13 +143,22 @@ the task finished. In chat the agent ends its turn and gets the result later. [A
 
 ## Tested and not tested
 
-- **Real setup:** Native on Ubuntu over SSH with a virtual Ubuntu desktop. Tests also use a temporary Pi, a fake CLI,
-  a scripted chat agent and a local VNC server. They simulate several machines and different desktop systems.
-- **Not tested with real NOCA:** a local installation on the Pi server, Radius, WSL2, macOS or Windows desktops,
-  multiple simultaneous hosts and Codex. The table above describes NVIDIA's platforms, not a test matrix.
-- **Limits:** one task per sandbox. No Lite. Codex requires a separate sandbox and Responses; only a person can
-  start it here and it runs without tool approvals. Only NOCA's Multipass desktops offer live view here. Use HTTPS
-  or localhost and install `nc` on the NOCA machine. A phone's on-screen keyboard can't type into the desktop.
+**Live test with plugin 0.12.2:** An agent in Pi Roam started a task from chat. NOCA opened a browser on
+an Ubuntu desktop, read a public site's Home, Platform and Use Cases pages, and returned an Italian summary
+to the same conversation. This run used real NOCA, not the simulated desktop shown in the screenshots.
+
+| Setup | How we tested it |
+| --- | --- |
+| NOCA Native on an Ubuntu host reached over SSH, controlling a virtual Ubuntu desktop | **Live**, from task submission to the result in chat |
+| Multiple hosts, including a stalled host; macOS and Windows desktops | **Simulated only** in automated tests |
+| NOCA on the Pi server itself, Radius, WSL2 or the Codex runtime | **No live test** |
+
+The automated suite uses a temporary Pi, a fake NOCA CLI, a scripted chat agent and a local VNC server.
+[Run the tests](CONTRIBUTING.md#set-up) or [try a read-only task on your own desktop](#first-task).
+
+**Limits:** one task per sandbox. No Lite. Codex requires a separate sandbox and Responses; only a person can
+start it here and it runs without tool approvals. Only NOCA's Multipass desktops offer live view here. Use HTTPS
+or localhost and install `nc` on the NOCA machine. A phone's on-screen keyboard can't type into the desktop.
 
 ## Help and contributions
 

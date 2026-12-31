@@ -24,6 +24,7 @@ export const KeptRun = obj({
 			state: str(),
 			question: opt(Asked),
 			conclusion: opt(str()),
+			partial: opt(str()),
 			legacyId: opt(str()),
 			failures: opt(int()),
 		}),

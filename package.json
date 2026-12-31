@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-noca",
-	"version": "0.12.1",
+	"version": "0.12.2",
 	"description": "Pick a desktop on this or another machine of your Pi. Hand tasks to NVIDIA NOCA, answer its questions and watch live where available.",
 	"keywords": [
 		"pi-roam-plugin",

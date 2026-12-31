@@ -242,6 +242,157 @@ it("shows the entire question, binds it to the attempt, and distinguishes pendin
 	assert.equal(read(says({ requests: [asks("q", {}, "answered")] }), task, "q").receipt, "answered");
 });
 
+const bound = {
+	binding: JSON.stringify(["original", profile.vm, "2026-12-27T18:00:00Z", "Windows", false]),
+	current: () => true,
+};
+
+it("uses task result only for a single completed step on the same failed attempt and revision", async () => {
+	const step = {
+		step_id: "two",
+		status: "completed",
+		output: { status: "completed", conclusion: `${"x".repeat(8000)}private`, facts: ["private"] },
+		observations: ["private"],
+	};
+	const other = { ...step, step_id: "one" };
+	const failed = {
+		state: "failed",
+		revision: 8,
+		final: { conclusion: "model_http_400" },
+		steps: [step, { ...other, status: "failed" }],
+	};
+	const bare = { state: "failed", hadInput: false, conclusion: "model_http_400" };
+	const expected = { ...bare, partial: "x".repeat(8000) };
+	const stale = asks("recovery-1", { question: "Recovery required (unresolved_action). Interrupted steps: two." });
+	assert.deepEqual(read(says({ ...failed, requests: [stale] }), task), bare);
+	const stripped = { ...failed, steps: failed.steps.map(({ step_id, status }) => ({ step_id, status })) };
+	const calls: string[][] = [];
+	let summary = says(stripped);
+	let result = says(failed);
+	let linked = info;
+	const cli = async (args: string[], program?: string) => {
+		if (program) throw new Error("no snapshot");
+		if (args[0] === "sandbox") return linked;
+		if (args[0] === "vm")
+			return JSON.stringify({
+				vms: [
+					{
+						id: profile.vm,
+						linked_sandbox: profile.sandbox,
+						created_at: "2026-12-27T18:00:00Z",
+						os: "windows",
+						status: "ready",
+					},
+				],
+			});
+		calls.push(args);
+		return args[1] === "status" ? summary : result;
+	};
+	assert.deepEqual(await status(profile, cli, task, bound), expected);
+	assert.deepEqual(
+		calls,
+		["status", "result"].map((action) => ["task", action, profile.sandbox, "--task-id", task]),
+	);
+	for (result of [
+		"bad",
+		says({ ...failed, task_id: "different" }),
+		says({ ...failed, state: "completed" }),
+		says({ ...failed, revision: 9 }),
+		says({ ...failed, steps: [other] }),
+		says({ ...failed, steps: [other, step] }),
+		says({ ...failed, steps: [{ ...step, output: { conclusion: "private" } }] }),
+		says({ ...failed, steps: [{ ...step, output: { status: "failed", conclusion: "private" } }] }),
+	])
+		assert.deepEqual(await status(profile, cli, task, bound), bare);
+	calls.length = 0;
+	for (const change of [
+		{ steps: [] },
+		{ steps: [other, step] },
+		...[undefined, null, "8", -1, 0.1].map((revision) => ({ revision })),
+	]) {
+		summary = result = says({ ...failed, ...change });
+		assert.deepEqual(await status(profile, cli, task, bound), bare);
+	}
+	summary = result = says(failed);
+	assert.deepEqual(await status(profile, cli, task), bare);
+	summary = says(stripped);
+	await assert.rejects(status(profile, cli, task, { ...bound, binding: "a different account" }));
+	await assert.rejects(
+		status(
+			profile,
+			async (args, program) => {
+				if (args[0] === "sandbox") throw new Error("no access");
+				return cli(args, program);
+			},
+			task,
+			bound,
+		),
+		/no access/,
+	);
+	// The same desktop can have a new task by the time the identity check returns.
+	let current = true;
+	const guarded = { ...bound, current: () => current };
+	assert.deepEqual(
+		await status(
+			profile,
+			async (args, program) => {
+				if (args[0] === "vm") current = false;
+				return cli(args, program);
+			},
+			task,
+			guarded,
+		),
+		bare,
+	);
+	assert.ok(calls.every((args) => args[1] === "status"));
+	current = true;
+	assert.deepEqual(
+		await status(
+			profile,
+			async (args, program) => {
+				if (args[1] === "result") current = false;
+				return cli(args, program);
+			},
+			task,
+			guarded,
+		),
+		bare,
+	);
+	assert.equal(current, false);
+	await assert.rejects(
+		status(
+			profile,
+			async (args, program) => {
+				if (args[1] === "result")
+					linked = JSON.stringify({ sandbox: { ...sandbox, openshell_object_id: "replacement" } });
+				return cli(args, program);
+			},
+			task,
+			bound,
+		),
+		/desktop changed/,
+	);
+});
+
+it("does not borrow a step result from a running task or replace a real completed result", async () => {
+	for (const state of ["running", "awaiting_feedback", "completed", "stopped"]) {
+		const answer = answering(
+			says({
+				state,
+				revision: 8,
+				final: { conclusion: "Verified" },
+				steps: [{ step_id: "a", status: "completed", output: { status: "completed", conclusion: "unchecked" } }],
+			}),
+		);
+		assert.deepEqual(await status(codex, answer.cli, task, bound), {
+			state,
+			conclusion: "Verified",
+			hadInput: false,
+		});
+		assert.equal(answer.calls.length, 1);
+	}
+});
+
 it("waits on the Native read-only store, reads latest steps and notices an input without a task revision", async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "noca-read-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
@@ -266,6 +417,7 @@ it("waits on the Native read-only store, reads latest steps and notices an input
 			timeout: 3000,
 		});
 		assert.doesNotMatch(stdout, /private|response/);
+		if (JSON.parse(stdout).state !== "failed") assert.doesNotMatch(stdout, /x{10}/);
 		return stdout;
 	};
 	const first = await status(profile, cli, task);
@@ -300,6 +452,33 @@ it("waits on the Native read-only store, reads latest steps and notices an input
 		db.exec(`UPDATE tasks SET status='${stored}'`);
 		assert.equal((await status(profile, cli, task)).state, expected);
 	}
+	// Step IDs are not times. A later superseded result and another task's output must stay private.
+	db.exec(`INSERT INTO steps VALUES
+	('run-1','a',3,'{"status":"completed","output":{"status":"completed","conclusion":"private earlier"}}'),
+	('run-1','0',4,'{"status":"completed","output":{"status":"completed","conclusion":"${"x".repeat(8000)}private tail","facts":["private"]}}'),
+	('run-1','b',5,'{"status":"completed","output":{"status":"completed","conclusion":"private stale"}}'),
+	('run-1','b',6,'{"status":"failed"}'),
+	('other','c',7,'{"status":"completed","output":{"status":"completed","conclusion":"private other"}}');
+	UPDATE tasks SET status='failed',revision=9,final='{"conclusion":"model_http_400"}'`);
+	assert.equal((await status(profile, cli, task)).partial, undefined);
+	assert.equal((await status(profile, cli, task, { ...bound, current: () => false })).partial, undefined);
+	const failed = await status(profile, cli, task, bound);
+	assert.equal(failed.state, "failed");
+	assert.equal(failed.conclusion, "model_http_400");
+	assert.equal(failed.partial?.length, 8000);
+	assert.equal(failed.partial, "x".repeat(8000));
+	db.exec(`UPDATE tasks SET revision='bad'`);
+	assert.equal((await status(profile, cli, task, bound)).partial, undefined);
+	db.exec(
+		`UPDATE tasks SET revision=9; INSERT INTO steps VALUES('run-1','c',7,'{"status":"completed","output":{"status":"failed","conclusion":"private contradiction"}}')`,
+	);
+	assert.equal((await status(profile, cli, task, bound)).partial, undefined);
+	db.exec(`UPDATE tasks SET status='succeeded'`);
+	assert.equal((await status(profile, cli, task, bound)).partial, undefined);
+	db.exec(
+		`UPDATE tasks SET status='failed';INSERT INTO steps VALUES('run-1','c',8,'{"status":"completed","output":{"conclusion":"missing status"}}')`,
+	);
+	assert.equal((await status(profile, cli, task, bound)).partial, undefined);
 	db.exec("DELETE FROM tasks");
 	await assert.rejects(status(profile, cli, task), /NOCA task not found/);
 	assert.equal(calls.length, 0);

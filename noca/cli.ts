@@ -20,6 +20,8 @@ export type Reading = {
 	state: string;
 	step?: string;
 	conclusion?: string;
+	/** A failed task's last completed step, not a checked final result. */
+	partial?: string;
 	question?: Question;
 	recovery?: string;
 	interrupted?: string[];
@@ -81,6 +83,7 @@ function step(value: unknown) {
 	return words.join(" · ");
 }
 
+const bounded = (value: unknown) => (typeof value === "string" ? value.slice(0, 8000) : undefined);
 const CONFIRM = /^\s*\[CONFIRM\]\s*/i;
 /**
  * A task's status: only what a person or the plugin acts on. NOCA's answer also holds queries, tool arguments, earlier
@@ -93,10 +96,7 @@ function reading(data: Record<string, unknown>, task: string, requestId?: string
 	if (data.task_id !== task || !Array.isArray(data.requests)) throw cliFailure();
 	const state = label(data.state);
 	if (state === "notReceived" || state === "setAside") throw cliFailure(); // These decisions belong to Pi alone.
-	const conclusion =
-		record(data.final) && typeof data.final.conclusion === "string"
-			? data.final.conclusion.slice(0, 8000)
-			: undefined;
+	const conclusion = record(data.final) ? bounded(data.final.conclusion) : undefined;
 	const doing = currentStep(data);
 	// Inspect all rows, not just those before the first pending request. Answers may come from outside Pi.
 	const hadInput = data.requests.some(
@@ -123,6 +123,8 @@ function reading(data: Record<string, unknown>, task: string, requestId?: string
 			}
 		}
 	}
+	// A stale pending request on a failed task must not prompt the person or trigger another attempt.
+	if (state === "failed") return answer;
 	for (const request of data.requests) {
 		if (!record(request)) throw cliFailure();
 		if (request.status !== "pending" || request.kind !== "input") continue;
@@ -347,17 +349,24 @@ subprocess.run([cli,'--gateway',g['name'],'--gateway-endpoint',g['endpoint'],'--
 
 // One snapshot per look, including requests (which can change independently). Never hold a transaction while asleep.
 // Projection of Store.read_task and harnesscli.normalizeNativeTask, without events, histories or answers.
-const SNAPSHOT = `
+const snapshot = (bound: boolean) => `
 import hashlib, json, signal, sqlite3, sys, time
 from pathlib import Path
 signal.alarm(24)
 runs, task, known = sys.argv[1:]
 db = sqlite3.connect((Path(runs)/'tasks.sqlite3').as_uri()+'?mode=ro', uri=True, timeout=1)
 sql = """
+WITH latest AS (
+ SELECT rowid AS seq, id, revision, json_extract(result,'$.status') AS state
+ FROM steps s WHERE task_id=?1 AND revision=(SELECT max(revision) FROM steps WHERE task_id=?1 AND id=s.id)
+)
 SELECT tasks.id, status, plan, final, revision, owner, used_requests,
- (SELECT json_group_array(json_object('step_id',id,'status',json_extract(result,'$.status')))
-    FROM (SELECT id,result FROM steps s WHERE task_id=?1 AND revision=(
-        SELECT max(revision) FROM steps WHERE task_id=?1 AND id=s.id) ORDER BY id)),
+ (SELECT json_group_array(json_object('step_id',id,'status',state)) FROM (SELECT * FROM latest ORDER BY id)),
+ CASE WHEN ${bound ? 1 : 0} AND status='failed' AND typeof(tasks.revision)='integer' THEN (
+    SELECT CASE WHEN typeof(steps.revision)='integer' AND steps.revision BETWEEN 0 AND tasks.revision
+        AND json_type(result,'$.output.conclusion')='text' AND json_extract(result,'$.output.status')='completed'
+        THEN substr(json_extract(result,'$.output.conclusion'),1,8000) END
+    FROM steps WHERE rowid=(SELECT seq FROM latest WHERE state='completed' ORDER BY revision DESC,seq DESC LIMIT 1)) END,
  (SELECT json_group_array(json_object('id',id,'kind',kind,'status',status,'payload',
         json(CASE WHEN kind='input' AND status='pending' THEN payload ELSE '{}' END)))
     FROM (SELECT id,kind,status,payload FROM requests WHERE task_id=?1 ORDER BY rowid))
@@ -373,10 +382,11 @@ while True:
         print(json.dumps(dict(absent=task)))
         sys.exit(0)
     if row != previous:
-        _, state, plan, final, _, owner, _, steps, requests = row
-        text = json.dumps(dict(task_id=task,state=states.get(state,state),runner=owner is not None,plan=json.loads(plan),
-            steps=json.loads(steps),requests=json.loads(requests),final=json.loads(final) if final else None),
-            separators=(',',':'),allow_nan=False)
+        _, state, plan, final, _, owner, _, steps, partial, requests = row
+        data = dict(task_id=task,state=states.get(state,state),runner=owner is not None,plan=json.loads(plan),
+            steps=json.loads(steps),requests=json.loads(requests),final=json.loads(final) if final else None)
+        if partial: data['partial'] = partial
+        text = json.dumps(data,separators=(',',':'),allow_nan=False)
         if previous is not None or hashlib.sha256(text.encode()).hexdigest() != known: break
         previous = row
     if time.monotonic() >= until: break
@@ -394,15 +404,36 @@ const NATIVE_STATES = new Set([
 	"paused",
 	"interrupted",
 ]);
+// Native lists steps by ID, not completion time. Without SQLite revisions, never guess which finished last.
+function onlyCompleted({ steps }: Record<string, unknown>) {
+	if (!Array.isArray(steps)) return;
+	let completed: Record<string, unknown> | undefined;
+	for (const step of steps) {
+		if (!record(step) || typeof step.step_id !== "string" || !step.step_id || typeof step.status !== "string") return;
+		if (step.status !== "completed") continue;
+		if (completed) return;
+		completed = step;
+	}
+	return completed;
+}
+
+type ReadOptions = {
+	cursor?: string;
+	request?: string;
+	binding?: string;
+	/** Synchronous: the caller may already hold the target's line. Never read a result for a superseded attempt. */
+	current?: () => boolean;
+};
 export async function status(
 	at: Profile,
 	cli: Cli,
 	task: string,
-	{ cursor = "", request }: { cursor?: string; request?: string } = {},
+	{ cursor = "", request, binding, current }: ReadOptions = {},
 ): Promise<Reading> {
 	if (at.runtime === "native") {
 		try {
-			const raw = (await cli(["-IB", "-c", NATIVE, at.sandbox, at.vm, task, cursor, SNAPSHOT], "python3")).trim();
+			const script = snapshot(!!binding && !!current?.());
+			const raw = (await cli(["-IB", "-c", NATIVE, at.sandbox, at.vm, task, cursor, script], "python3")).trim();
 			const data = decode(raw);
 			if (data.absent === task && Object.keys(data).length === 1) throw new TaskNotFound();
 			// The CLI's host broker can replace an approval's payload. Never present one straight from SQLite.
@@ -426,6 +457,8 @@ export async function status(
 			)
 				throw cliFailure();
 			const result = reading(data, task, request);
+			const partial = result.state === "failed" && binding && current?.() && bounded(data.partial);
+			if (partial) result.partial = partial;
 			if (result.receipt !== "answered" && result.receipt !== "consumed")
 				return {
 					...result,
@@ -437,5 +470,36 @@ export async function status(
 			/* The CLI remains the reference. */
 		}
 	}
-	return read(await cli(["task", "status", at.sandbox, "--task-id", task]), task, request);
+	const data = decode(await cli(["task", "status", at.sandbox, "--task-id", task]));
+	const seen = reading(data, task, request);
+	// Status omits outputs. The result must describe the same failed task, revision and sole completed step.
+	const { revision } = data;
+	if (
+		seen.state !== "failed" ||
+		!binding ||
+		!current?.() ||
+		typeof revision !== "number" ||
+		!Number.isSafeInteger(revision) ||
+		revision < 0
+	)
+		return seen;
+	const step = onlyCompleted(data);
+	if (!step) return seen;
+	if ((await identity(at, cli)).binding !== binding) throw replaced();
+	if (!current()) return seen;
+	let partial: string | undefined;
+	try {
+		const full = decode(await cli(["task", "result", at.sandbox, "--task-id", task]));
+		if (full.task_id === task && full.state === "failed" && full.revision === revision) {
+			const result = onlyCompleted(full);
+			if (result && result.step_id === step.step_id && record(result.output) && result.output.status === "completed")
+				partial = bounded(result.output.conclusion);
+		}
+	} catch {
+		// An unreadable or oversized result must not hide the failure itself.
+	}
+	if (!partial || !current()) return seen;
+	if ((await identity(at, cli)).binding !== binding) throw replaced();
+	if (current()) seen.partial = partial;
+	return seen;
 }

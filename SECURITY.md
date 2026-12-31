@@ -36,8 +36,9 @@ runs without tool approvals. Only a person can start it here, but a single start
 
 - **The model can see the desktop.** Assume that NOCA's model provider can receive goals, answers, screenshots,
   browser contents, clipboard data and tool output. The CLI receives task text as arguments and NOCA stores work.
-  Pi keeps task state, and questions and results can stay in a conversation. Results may also reach a Pi agent's
-  model. Never enter secrets in chat, tasks or answers. Configure model credentials in NOCA, not this plugin.
+  Pi keeps task state. Questions and results can stay in a conversation, including an unverified finding from a
+  failed task's last completed step. Results and findings may reach a Pi agent's model. Never enter secrets in
+  chat, tasks or answers. Configure model credentials in NOCA, not this plugin.
 - **Use a separate desktop.** A signed-in browser gives NOCA that account's powers, including access to Pi if
   signed in there. Avoid payment methods, private files and privileged accounts. People with control can also type
   and click as that user. Pause and wait for **Paused** before taking over. Sign out when finished.

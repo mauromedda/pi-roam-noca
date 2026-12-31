@@ -106,6 +106,8 @@ export const RUN = {
 	goal: str(),
 	state: str(),
 	conclusion: opt(str()),
+	/** Only a failed task: an unchecked finding from its last completed step. */
+	partial: opt(str()),
 	question: union([Question, nul()]),
 	/** Questions of this task the person answered, each with the attempt that asked, the newest last: what an entry in a chat became. */
 	answered: arr(obj({ task: TaskId, question: TaskId })),
@@ -133,6 +135,7 @@ export const Report = obj({
 	goal: opt(str()),
 	step: opt(str()),
 	conclusion: opt(str()),
+	partial: opt(str()),
 	question: opt(Question),
 	stages: opt(arr(Stage)),
 });
@@ -173,7 +176,7 @@ export const TargetView = nocaPlugin.view("target");
  * `openScreen`: a single-use socket address, or null when NOCA has no live view; `control: false` only watches.
  */
 export const Target = nocaPlugin.thing("target", {
-	version: 13,
+	version: 14,
 	make: { atLeast: editor, for: "people" },
 	input: Selection,
 	state: {
@@ -238,7 +241,7 @@ export const TargetId = str<IdOf<typeof Target>>();
 
 /** What NOCA tells the session whose agent started a task: its end, or a question only a person answers. */
 const NEWS = { label: opt(str()), target: TargetId, task: TaskId, goal: str(), state: str(), conclusion: opt(str()) };
-const News = obj({ ...NEWS, question: opt(Asked) });
+const News = obj({ ...NEWS, partial: opt(str()), question: opt(Asked) });
 export type News = Static<typeof News>;
 export const NocaNews = nocaPlugin.entry<News>("news");
 /** Server to the session worker: place a question without sending anything to the model. */

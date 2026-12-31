@@ -272,3 +272,36 @@ it("distinguishes identically named desktops asking the same question by sandbox
 	assert.equal(page.screen.queryByRole("button", { name: "View desktop" }), null);
 	assert.equal(page.screen.queryByRole("button", { name: "Take control" }), null);
 });
+
+it("shows a failed task's unchecked finding separately in the live card and the news", { timeout: 40000 }, async () => {
+	const page = await componentPage({ as: "editor" });
+	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
+	const id = await page.make(Target, {
+		name: "Travel",
+		input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: true },
+	});
+	await desktopFixture();
+	await taskStatus("failed", undefined, "model_http_400", "Look up fare");
+	const chat = await chatFixture(page.team, id);
+	page.render(
+		<div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+			<Transcript {...chat} />
+			<TranscriptDock>
+				<SessionComposer {...chat} />
+			</TranscriptDock>
+		</div>,
+	);
+	await page.loaded();
+	await page.user.click(document.querySelector<HTMLElement>("[contenteditable=true]")!);
+	await page.user.keyboard("Find flights{Enter}");
+	const news = () => document.querySelector<HTMLElement>('[data-noca-news="failed"]');
+	await waitFor(() => assert.ok(news()), { timeout: 30000 });
+	assert.equal(card()?.dataset.nocaState, "failed");
+	for (const el of [news()!, card()!]) {
+		assert.ok(within(el).getByText("The model rejected a request (HTTP 400). The input may have been too large."));
+		assert.ok(within(el).getByText("NOCA found this but could not finish its own check."));
+		assert.ok(within(el).getByText("Found 106 € <b>one way</b>"));
+		assert.doesNotMatch(el.textContent ?? "", /model_http_400|private/);
+	}
+	assert.equal((await taskCalls()).length, 1);
+});

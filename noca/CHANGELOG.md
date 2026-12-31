@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.12.2]
+
+- When a task fails, the card and chat can show an unverified finding from the last completed step separately from the error. The task stays failed. Pi omits the finding if it cannot tell which step finished last.
+- Common model, planning and service errors are explained in plain language. An HTTP 400 can have more than one cause.
+
 ## [0.12.1]
 
 - After a lost start reply or restart, Pi checks the original task ID without reading the full task list. Late questions still reach the person. After five minutes only a verified Native database read can confirm absence. If the start is still uncertain, a person can **Set aside** the attempt without stopping or repeating it. Both outcomes tell the starter and reopen the task box.

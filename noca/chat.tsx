@@ -26,7 +26,7 @@ import { hostLabel, type News, type Question, Target } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Screen } from "./screen.tsx";
 import styles from "./target.module.css";
-import { Ask, type CardHeld, phaseOf, TaskActions, TaskCard, useDelayedAnswer } from "./tasks.tsx";
+import { Ask, type CardHeld, phaseOf, Result, TaskActions, TaskCard, useDelayedAnswer } from "./tasks.tsx";
 
 type TargetId = IdOf<typeof Target>;
 type Place = { session: SessionId; target: TargetId };
@@ -180,7 +180,7 @@ function Live({ held, session, target }: Place & { held: CardHeld }) {
 /** Question bodies are for readers of the target, even though a conversation keeps the question's words. */
 export function NewsBody({ entry, session, conversation }: EntryRendererProps<News>) {
 	const { t } = useMessages(messages);
-	const { target, task, goal, state, question, conclusion } = entry.data;
+	const { target, task, goal, state, question } = entry.data;
 	const hold = useThing(Target, session, question ? target : undefined, []);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const desktop = entry.data.label ?? "NOCA";
@@ -232,11 +232,7 @@ export function NewsBody({ entry, session, conversation }: EntryRendererProps<Ne
 			<p className={styles.words} data-selectable="">
 				{question?.text ?? goal}
 			</p>
-			{conclusion && (
-				<p className={styles.words} data-selectable="">
-					{conclusion}
-				</p>
-			)}
+			<Result run={entry.data} />
 		</div>
 	);
 }

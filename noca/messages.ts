@@ -1,4 +1,19 @@
 import { nocaPlugin } from "./plugin.ts";
+
+// NOCA reports a code, not the rejected input or the phase in which it was rejected.
+const errors = {
+	model_http_400: "The model rejected a request (HTTP 400). The input may have been too large.",
+	planning_error: "NOCA could not plan the task.",
+	service_transport_error: "NOCA could not reach a service it needed.",
+	service_timeout: "A service NOCA needed did not respond in time.",
+};
+const explain = (words: typeof errors) => (code: string) => {
+	if (code === "planning_failed") return words.planning_error;
+	return Object.hasOwn(words, code) ? words[code as keyof typeof words] : code;
+};
+export const explainFailure = explain(errors);
+export const partialNotice = "NOCA found this but could not finish its own check.";
+
 export const messages = nocaPlugin.messages({
 	en: {
 		liveSaid: "NOCA desktop",
@@ -112,6 +127,8 @@ export const messages = nocaPlugin.messages({
 		textInterrupted: "The run broke off. Check what was done before you resume.",
 		stateCompleted: "Completed",
 		stateFailed: "Failed",
+		explainFailure,
+		partialNotice,
 		textFailed: "NOCA could not finish the task.",
 		stateStopped: "Stopped",
 		textStopped: "Actions already performed are not undone.",
@@ -310,6 +327,13 @@ export const messages = nocaPlugin.messages({
 		textInterrupted: "L’esecuzione si è interrotta. Controlla che cosa è stato fatto prima di riprendere.",
 		stateCompleted: "Completata",
 		stateFailed: "Non riuscita",
+		explainFailure: explain({
+			model_http_400: "Il modello ha rifiutato una richiesta (HTTP 400). Il contenuto potrebbe essere troppo lungo.",
+			planning_error: "NOCA non è riuscito a pianificare l’attività.",
+			service_transport_error: "NOCA non è riuscito a raggiungere un servizio necessario.",
+			service_timeout: "Un servizio necessario a NOCA non ha risposto in tempo.",
+		}),
+		partialNotice: "NOCA ha trovato queste informazioni, ma non ha potuto completare la verifica.",
 		textFailed: "NOCA non è riuscito a completare l’attività.",
 		stateStopped: "Fermata",
 		textStopped: "Le azioni già eseguite non vengono annullate.",
@@ -515,6 +539,13 @@ export const messages = nocaPlugin.messages({
 		textInterrupted: "Der Lauf wurde unterbrochen. Prüfe vor dem Fortsetzen, was schon getan wurde.",
 		stateCompleted: "Abgeschlossen",
 		stateFailed: "Fehlgeschlagen",
+		explainFailure: explain({
+			model_http_400: "Das Modell hat eine Anfrage abgelehnt (HTTP 400). Die Eingabe war möglicherweise zu groß.",
+			planning_error: "NOCA konnte die Aufgabe nicht planen.",
+			service_transport_error: "NOCA konnte einen benötigten Dienst nicht erreichen.",
+			service_timeout: "Ein von NOCA benötigter Dienst hat nicht rechtzeitig geantwortet.",
+		}),
+		partialNotice: "NOCA hat Folgendes gefunden, konnte die eigene Prüfung aber nicht abschließen.",
 		textFailed: "NOCA konnte die Aufgabe nicht abschließen.",
 		stateStopped: "Gestoppt",
 		textStopped: "Bisherige Aktionen bleiben bestehen.",

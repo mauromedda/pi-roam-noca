@@ -36,7 +36,11 @@ export async function taskStatus(
 		requests: question ? [{ id: question[0], kind: "input", status: "pending", payload }] : [],
 		...(conclusion ? { final: { conclusion } } : {}),
 		...(step
-			? { plan: { steps: [{ id: "s", description: step }] }, steps: [{ step_id: "s", status: "running" }] }
+			? {
+					revision: 8,
+					plan: { steps: [{ id: "s", description: step }] },
+					steps: [{ step_id: "s", status: state === "failed" ? "completed" : "running" }],
+				}
 			: {}),
 	};
 	const file = `${caseServer().home}/.local/bin/status`;
@@ -79,6 +83,7 @@ case "$1 $2 $3" in
    n=0; while [ -e "$dir/starting" ] && [ "$n" -lt 80 ]; do sleep .1; n=$((n+1)); done
    if [ -e "$dir/starting" ]; then echo delayed >> "$dir/calls"; exit 1;fi
    echo "Started harness task $5 in sandbox $3";;
+ 'task result pi-native') echo '{"state":"failed","revision":8,"task_id":"'"$5"'","requests":[],"steps":[{"step_id":"s","status":"completed","output":{"status":"completed","conclusion":"Found 106 € <b>one way</b>"},"observations":["private"]}]}';;
  'task status pi-native'|'task status apple') if [ "$5" = pi-missing ]; then echo 'Error: noca-agent: task_not_found: task_not_found' >&2; exit 1;fi; sed "s/__ID__/$5/" "$dir/status";;
  *) exit 1;;
 esac\n`,
