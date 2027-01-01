@@ -18,6 +18,7 @@ import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
 import { messages } from "./messages.ts";
 import phone from "./phone.module.css";
 import { type InputHandle, ScreenInput } from "./phone.tsx";
+import { PresenceView } from "./presence-view.tsx";
 import { Quality, type Stream } from "./quality.tsx";
 import styles from "./target.module.css";
 import type { Remote } from "./touch.ts";
@@ -99,6 +100,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 	const viewer = useRef<Remote | undefined>(undefined);
 	const input = useRef<InputHandle>(null);
 	const [typing, setTyping] = useState(false);
+	const viewport = useRef<HTMLDivElement>(null);
 	/** The height the desktop had on the page while it fills the pane: its place stays, and so does the scroll. */
 	const [large, setLarge] = useState<number>();
 	const stage = useRef<HTMLElement>(null);
@@ -333,7 +335,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 					</div>
 					{watching && <ErrorLine text={action.error} />}
 					{(watching || live) && stream && <Quality stream={stream} />}
-					<div className={styles.viewport}>
+					<div ref={viewport} className={styles.viewport}>
 						<div className={`${styles.picture} ${phone.surface}`}>
 							<div ref={box} className={phone.box} role="application" aria-label={t("screenLabel")} />
 						</div>
@@ -352,6 +354,9 @@ function Viewer({ held, running, embedded = false }: Props) {
 							control={live}
 							setTyping={setTyping}
 						/>
+					)}
+					{(live || watching) && stream && (
+						<PresenceView socket={stream.socket} box={box} viewport={viewport} running={running} />
 					)}
 				</div>
 			</div>

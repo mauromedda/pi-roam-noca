@@ -16,6 +16,8 @@ import {
 	Target,
 } from "./contract.ts";
 import { nocaPlugin } from "./plugin.ts";
+import { Presence } from "./presence.ts";
+import { PRESENCE } from "./presence-wire.ts";
 import { pipeAt, runAt, type Tools, type Where } from "./reach.ts";
 import { RfbRelay } from "./rfb.ts";
 import type { Pipe } from "./ssh.ts";
@@ -28,6 +30,7 @@ const BEHIND_MAX = 32 * 1_048_576; // a page this far behind is dropped, not buf
 type Ticket = Where & { binding: string; control: boolean; person: string; until: number };
 
 export class Screens {
+	readonly presence = new Presence();
 	readonly #tickets = new Map<string, Ticket>();
 	readonly #open = new Map<string, Set<{ binding: string; close: () => void }>>();
 	/** Invalidate even unused tickets. An open control channel must never outlive its binding. */
@@ -90,8 +93,16 @@ export function serveScreens(host: FacetHost<PiRoamPrincipal>, screens: Screens)
 
 async function show(socket: WebSocketHandle, screens: Screens, id: string, tools: Tools, ctx: Ctx) {
 	const ticket = screens.take(id);
-	if (!ticket || ctx.principal?.kind !== "person" || ctx.principal.person !== ticket.person)
+	const person = ctx.principal;
+	if (
+		!ticket ||
+		person?.kind !== "person" ||
+		typeof person.signIn !== "string" ||
+		person.person !== ticket.person ||
+		typeof person.name !== "string"
+	)
 		return socket.close(SCREEN_GONE, "gone");
+	const name = person.name;
 	const lost = new AbortController();
 	const ends: (() => void)[] = [];
 	let pipe: Pipe | undefined;
@@ -148,18 +159,31 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 			},
 			end: (why) => finish(why === "auth" ? SCREEN_AUTH : SCREEN_UNAVAILABLE, why),
 		});
+		let peer: ReturnType<Presence["connect"]> | undefined;
 		socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => {
 			if (over) return;
+			const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer);
 			if (!binary) {
-				const text =
-					data instanceof ArrayBuffer ? Buffer.from(data) : Array.isArray(data) ? Buffer.concat(data) : data;
-				if (text.length <= 16 && /^ping:[0-9]{1,10}$/.test(text.toString())) {
-					socket.send(`pong:${text.toString().slice(5)}`);
+				if (bytes.length > 32) return finish(SCREEN_UNAVAILABLE, "protocol");
+				const text = bytes.toString();
+				if (peer && /^ping:[0-9]{1,10}$/.test(text)) {
+					socket.send(`pong:${text.slice(5)}`);
 					return;
 				}
+				if (peer && text.startsWith(PRESENCE)) return peer.read(text);
 				return finish(SCREEN_UNAVAILABLE, "protocol");
 			}
-			relay.fromPage(Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer));
+			relay.fromPage(bytes);
+			if (over || peer || !relay.connected) return;
+			peer = screens.presence.connect(
+				{ ...ticket, resource: JSON.stringify([ticket.thing, ticket.binding]), name },
+				(frame) => {
+					if (over || socket.readyState !== socket.OPEN) return;
+					if (socket.bufferedAmount > BEHIND_MAX) return finish(SCREEN_UNAVAILABLE, "behind");
+					socket.send(frame, { binary: false });
+				},
+			);
+			undo(peer.close);
 		});
 		const opened = await pipeAt(
 			tools,

@@ -39,6 +39,7 @@ import { Progress, SessionDesktop } from "./pane.tsx";
 import { paneMessages } from "./pane-messages.ts";
 import { phoneMessages } from "./phone-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
+import { presenceMessages } from "./presence-messages.ts";
 import { Screen } from "./screen.tsx";
 import styles from "./target.module.css";
 import { Tasks } from "./tasks.tsx";
@@ -79,6 +80,7 @@ export default defineFacet((_host, self) => {
 		...messages.translations,
 		...paneMessages.translations,
 		...phoneMessages.translations,
+		...presenceMessages.translations,
 	]);
 });
 

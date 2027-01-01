@@ -1,0 +1,61 @@
+.bar,
+.people {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.bar {
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+}
+.people {
+	flex: 1 1 auto;
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.people bdi,
+.bar output {
+	color: var(--semantic-color-text-primary);
+}
+.overlay {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+.pointer {
+	position: absolute;
+	width: var(--semantic-dimension-space-gap-small);
+	height: var(--semantic-dimension-space-gap-small);
+	transform: translate(-50%, -50%);
+	border-radius: var(--semantic-dimension-radius-full);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-background-surface);
+	background: var(--semantic-color-text-primary);
+}
+.pointer bdi {
+	position: absolute;
+	top: 100%;
+	left: 100%;
+	max-width: 10em;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-background-surface);
+	background: var(--semantic-color-text-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-x-small);
+}
+.pointer bdi[data-up] {
+	top: auto;
+	bottom: 100%;
+}
+.pointer bdi[data-left] {
+	left: auto;
+	right: 100%;
+}

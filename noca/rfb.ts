@@ -132,6 +132,11 @@ export class RfbRelay {
 		}
 	}
 
+	/** Both sides have signed in and the page has initialized its shared view. */
+	get connected() {
+		return this.#pageStep === "open";
+	}
+
 	/** The next page message's length; Infinity while its head is incomplete, undefined for one not allowed. */
 	#size(): number | undefined {
 		const at = this.#page;
