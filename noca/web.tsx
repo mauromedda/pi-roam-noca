@@ -30,6 +30,7 @@ import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Screen } from "./screen.tsx";
+import { setupMessages } from "./setup-messages.ts";
 import styles from "./target.module.css";
 import { Tasks } from "./tasks.tsx";
 
@@ -57,7 +58,7 @@ export default defineFacet((_host, self) => {
 	});
 	entryRenderer(self, NocaNews, NewsBody);
 	composerPart(self, { slot: "below", part: nocaPlugin.id("pending"), component: Pending });
-	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, [...messages.translations, ...setupMessages.translations]);
 });
 
 function Progress() {

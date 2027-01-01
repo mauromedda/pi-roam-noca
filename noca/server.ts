@@ -48,6 +48,7 @@ import { type Pending, serveNews, withNews } from "./news.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Occupied, runAt, type Tools, type Where } from "./reach.ts";
 import { Screens, serveScreens } from "./screens.ts";
+import { serveSetup } from "./setup.server.ts";
 
 const Profiles = nocaPlugin.thingValue(Target, "profiles", {
 	version: 2,
@@ -132,6 +133,7 @@ export default defineFacet((host) => {
 	const screens = new Screens();
 	serveScreens(host, screens);
 	serveDiscovery(host);
+	serveSetup(host);
 	thingServer(host, Target, {
 		values: [Profiles, AskEveryStep, Runs, Connections],
 		making: async ({ thing, input, by, workspace }, ctx) => {
