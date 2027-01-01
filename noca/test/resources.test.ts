@@ -1,0 +1,148 @@
+// Real admission, holds, method validation and server-side tracking, with the machine's exec boundary faked.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+	BACKGROUND_CONTEXT as ctx,
+	type PiRoamPrincipal,
+	type SessionId,
+	type SignInId,
+} from "@earendil-works/pi-roam/v1";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { owner, person, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { type Action, Resources } from "../resource-contract.ts";
+import { resourceMachine } from "./resource-fixture.ts";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const link = { kind: "link", sandbox: "work", vm: "desk" } as const;
+const unlink = { ...link, kind: "unlink" } as const;
+
+it("requires a signed-in Admin, freezes one change per review and rechecks on dispatch and recovery", async (t) => {
+	const server = await testServer({ plugins: [root] }, ctx);
+	const store = await thingsStore(server.host, ctx);
+	const workspace = store.pi;
+	const machine = (await store.placesIn(workspace, ctx)).find((r) => r.kind === ThisDevice.name)!.thing as MachineId;
+	const scope = { workspace, machine };
+	const mock = await resourceMachine(server, machine);
+	const slow = Promise.withResolvers<void>();
+	t.after(async () => {
+		slow.resolve();
+		mock.restore();
+		await server.close(ctx);
+	});
+	const user = await owner(server, ctx);
+	const editor = await person(server, { name: "Editor", in: [workspace], role: "editor" }, ctx);
+	const principal = { ...user, signIn: "main" as SignInId };
+	const inventory = (principal: PiRoamPrincipal) =>
+		server.host.root(async (c) => (await c.get(Resources, scope)).inventory({}, c), ctx, { principal });
+	await assert.rejects(inventory({ ...editor, signIn: "editor" as SignInId }));
+	await assert.rejects(inventory({ kind: "worker", session: "other" as SessionId }));
+	await assert.rejects(inventory(user));
+	assert.deepEqual(mock.calls.length, 0);
+	await server.host.root(
+		async (c) => {
+			const held = await c.get(Resources, scope);
+			assert.equal(mock.calls.length, 0);
+			const read = () => held.inventory({}, c);
+			async function preview(action: Action) {
+				const result = await read();
+				assert.doesNotMatch(JSON.stringify(result), /PRIVATE|private-work|192\.0\.2/);
+				return held.preview({ stamp: result.stamp!, action }, c);
+			}
+			mock.cache = "missing";
+			await assert.rejects(read());
+			assert.ok(!mock.calls.some((line) => line.startsWith("gateway")));
+			mock.cache = "ok";
+			mock.work.image_verification_skipped = true;
+			await assert.rejects(read());
+			mock.work.image_verification_skipped = false;
+			mock.desktops.push({ ...mock.desk });
+			await assert.rejects(read());
+			mock.desktops.pop();
+			mock.desk.linked_sandbox = "work";
+			await assert.rejects(read());
+			mock.desk.linked_sandbox = "";
+			await assert.rejects(preview(unlink));
+			await assert.rejects(preview({ kind: "create", sandbox: "work" }));
+			await assert.rejects(preview({ kind: "create", sandbox: "--name" }));
+			mock.services[2]!.owned = false;
+			await assert.rejects(preview(link));
+			mock.services[2]!.owned = true;
+			mock.base = true;
+			await assert.rejects(preview({ kind: "prepare" }));
+			mock.base = false;
+			const busy = await preview(link);
+			mock.task = "paused";
+			assert.equal((await held.confirm({ stamp: busy.stamp }, c)).state, "blocked");
+			mock.task = "";
+			const moved = await preview(link);
+			mock.work.openshell_object_id = "new";
+			assert.equal((await held.confirm({ stamp: moved.stamp }, c)).state, "blocked");
+			const switched = await preview(link);
+			mock.account = "b".repeat(64);
+			assert.equal((await held.confirm({ stamp: switched.stamp }, c)).state, "blocked");
+			mock.account = "a".repeat(64);
+			const { stamp } = await preview(link);
+			await assert.rejects(
+				server.host.root(async (other) => (await other.get(Resources, scope)).confirm({ stamp }, other), ctx, {
+					principal: { ...user, signIn: "other" as SignInId },
+				}),
+			);
+			assert.equal(mock.changes.length, 0);
+			mock.hold = slow.promise;
+			const results = await Promise.allSettled([held.confirm({ stamp }, c), held.confirm({ stamp }, c)]);
+			assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+			assert.deepEqual(mock.changes, ["sandbox link work desk"]);
+		},
+		ctx,
+		{ principal },
+	);
+	// The initiating hold is gone. A new one reads the same job; no implicit change, even after a lost reply.
+	assert.equal((await inventory(principal)).job?.state, "running");
+	slow.resolve();
+	await server.host.root(
+		async (c) => {
+			const held = await c.get(Resources, scope);
+			async function ended() {
+				for (;;) {
+					const result = await held.inventory({}, c);
+					if (result.job?.state !== "running") return result;
+					await setImmediate();
+				}
+			}
+			let result = await ended();
+			assert.equal(result.job?.state, "verified");
+			assert.equal(result.inventory?.desktops[0]?.sandbox, "work");
+			await assert.rejects(held.preview({ stamp: result.stamp!, action: link }, c));
+			async function change(action: Action) {
+				const { stamp } = await held.inventory({}, c);
+				const review = await held.preview({ stamp: stamp!, action }, c);
+				await held.confirm({ stamp: review.stamp }, c);
+				return ended();
+			}
+			mock.lose = true;
+			result = await change(unlink);
+			assert.equal(result.job?.state, "unknown");
+			assert.equal(result.inventory?.desktops[0]?.sandbox, undefined);
+			await assert.rejects(held.preview({ stamp: result.stamp!, action: link }, c));
+			const after = await ended();
+			assert.equal((await held.inspected({ stamp: after.stamp! }, c)).state, "inspected");
+			mock.lose = false;
+			assert.equal((await change({ kind: "prepare" })).job?.created, "vm-new");
+			mock.lose = true;
+			result = await change({ kind: "create", sandbox: "lab" });
+			assert.equal(result.job?.state, "unknown");
+			assert.equal(result.inventory?.sandboxes[0]?.id, "lab");
+			assert.doesNotMatch(JSON.stringify(result), /PRIVATE|192\.0\.2/);
+			assert.deepEqual(mock.changes, [
+				"sandbox link work desk",
+				"sandbox unlink work",
+				"vm create --service-tag v0.0.2 --output json",
+				"sandbox create --name lab --base-tag v0.0.2 --pull-policy always --output json",
+			]);
+		},
+		ctx,
+		{ principal },
+	);
+});
