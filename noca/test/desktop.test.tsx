@@ -402,11 +402,22 @@ it(
 );
 
 it("forwards held key and drag releases to VNC before the next controller takes over", async () => {
-	const { page, press } = await taskPage(undefined, true);
+	const { page } = await taskPage(undefined, true);
 	const take = async () => {
-		await press("Take control");
+		// Role changes can replace the pane. Query the page afresh and use the keyboard so
+		// opening the viewer doesn't leave a pointer over the newly mounted canvas.
+		const trigger = await page.screen.findByRole("button", { name: "Take control" }, { timeout: 9000 });
+		trigger.focus();
+		await page.user.keyboard("{Enter}");
 		await inPane().findByText("Live, in control", {}, { timeout: 9000 });
-		return document.querySelector<HTMLCanvasElement>("[data-noca-screen] canvas")!;
+		return waitFor(
+			() => {
+				const canvas = document.querySelector<HTMLCanvasElement>('[data-noca-screen="live"] canvas');
+				assert.ok(canvas && canvas.width === 16 && canvas.clientWidth > 0);
+				return canvas;
+			},
+			{ timeout: 9000 },
+		);
 	};
 	try {
 		const first = await take();
@@ -416,10 +427,11 @@ it("forwards held key and drag releases to VNC before the next controller takes 
 			[4, 1, 0, 0, 0, 0, 0, 97],
 			[5, 1, 0, 0, 0, 0],
 		];
-		await waitFor(async () => assert.deepEqual(await screenInput(), down));
+		await waitFor(async () => assert.deepEqual(await screenInput(), down), { timeout: 5000 });
 		// Revoke while held: the server closes the socket without waiting for the page to send ups.
 		await page.setRole("viewer");
-		await waitFor(async () => assert.equal((await screenSeen()).open, 0));
+		await waitFor(async () => assert.equal((await screenSeen()).open, 0), { timeout: 5000 });
+		await waitFor(() => assert.equal(document.querySelector("[data-noca-screen]"), null), { timeout: 5000 });
 		const released = await screenInput();
 		assert.deepEqual(released.slice(2).sort(), [
 			[4, 0, 0, 0, 0, 0, 0, 97],
@@ -428,7 +440,9 @@ it("forwards held key and drag releases to VNC before the next controller takes 
 		await page.setRole("editor");
 		const next = await take();
 		next.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", bubbles: true }));
-		await waitFor(async () => assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98]]));
+		await waitFor(async () => assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98]]), {
+			timeout: 5000,
+		});
 	} finally {
 		page.render(null);
 		await screenEnd();
