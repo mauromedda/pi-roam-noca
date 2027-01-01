@@ -65,9 +65,13 @@ case "$1 $2" in
 esac\n`,
 		{ mode: 0o700 },
 	);
-	await writeFile(join(dir, "enter"), `#!/bin/sh\nHOME=${dir}/home exec sh -c "$SSH_ORIGINAL_COMMAND"\n`, {
-		mode: 0o700,
-	});
+	await writeFile(
+		join(dir, "enter"),
+		`#!/bin/sh\ncd ${dir}/home || exit 1\nHOME=${dir}/home exec sh -c "$SSH_ORIGINAL_COMMAND"\n`,
+		{
+			mode: 0o700,
+		},
+	);
 	await writeFile(join(dir, "authorized"), "", { mode: 0o600 });
 	const hostKey = async () => {
 		await rm(join(dir, "host"), { force: true });

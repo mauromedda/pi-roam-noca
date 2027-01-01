@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -74,8 +74,41 @@ it("accepts only a complete task inventory, and recognizes a stopped legacy paus
 	const terminal = ["completed", "stopped", "failed"].map((state) => ({ task_id: state, state }));
 	const found = answering(JSON.stringify({ tasks: [...terminal, { ...row, reason: "stopped" }] }));
 	assert.equal(await activeTask(profile, found.cli), undefined);
-	assert.deepEqual(found.calls, [["task", "list", profile.sandbox]]);
+	assert.deepEqual(found.calls[0]?.slice(3), ["task", "list", profile.sandbox]);
+	assert.equal(await activeTask(profile, found.cli, false), undefined);
+	assert.deepEqual(found.calls[1], ["task", "list", profile.sandbox]);
 	assert.deepEqual(await inventory({ tasks: [...terminal, row] }), { task, state: "paused" });
+});
+
+it("projects every row, not goals or a prefix, when history exceeds the relay limit", async (t) => {
+	const cwd = await mkdtemp(join(tmpdir(), "noca-list-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	await mkdir(join(cwd, ".local/bin"), { recursive: true });
+	await writeFile(
+		join(cwd, ".local/bin/noca"),
+		`#!/bin/sh
+[ "$*" = "task list pi-native" ] && cat history
+`,
+		{ mode: 0o700 },
+	);
+	const cli = async (args: string[]) => {
+		const { stdout } = await promisify(execFile)("python3", args, { cwd });
+		assert.doesNotMatch(stdout, /PRIVATE/);
+		return stdout;
+	};
+	const history = Array.from({ length: 300 }, (_, i) => ({
+		task_id: `old-${i}`,
+		state: "completed",
+		query: "PRIVATE".repeat(800),
+	}));
+	const read = async (tail: unknown[], extra = {}) => {
+		await writeFile(join(cwd, "history"), JSON.stringify({ tasks: [...history, ...tail], ...extra }));
+		return activeTask(profile, cli);
+	};
+	assert.equal(await read([]), undefined);
+	assert.deepEqual(await read([{ task_id: task, state: "running" }]), { task, state: "running" });
+	await assert.rejects(read([null]));
+	await assert.rejects(read([], { next: "more" }));
 });
 
 it("reserves control only for verified idle or a fresh matching Native pause without a question", async () => {
@@ -99,7 +132,7 @@ it("reserves control only for verified idle or a fresh matching Native pause wit
 	const fresh =
 		(state: string, requests: object[] = []) =>
 		async (args: string[]) => {
-			if (args[1] === "list") return list("paused");
+			if (args[0] === "-ISB") return list("paused");
 			if (args[1] !== "status") throw new Error("no fast reader");
 			assert.deepEqual(args, ["task", "status", profile.sandbox, "--task-id", task]);
 			return JSON.stringify({ task_id: task, state, requests });

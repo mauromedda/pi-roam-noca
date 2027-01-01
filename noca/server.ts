@@ -305,7 +305,7 @@ export default defineFacet((host) => {
 						);
 						return { state: "stuck", details: run.first ?? run.task };
 					}
-					if (await activeTask(profile, cli)) throw busy();
+					if (await activeTask(profile, cli, at.desktop.live)) throw busy();
 					const now = await checked(ctx, retry, at);
 					if (now.binding !== at.binding || now.resource !== at.resource) throw changing();
 					const task = `pi-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;

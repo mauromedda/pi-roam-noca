@@ -138,18 +138,13 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 		assert.ok(Array.isArray(argv));
 		const [bin, ...args] = argv;
 		assert.ok(bin === "python3" || bin === `${host.home}/.local/bin/noca` || bin === "multipass");
-		const line =
-			bin === "python3"
-				? args[0] === "-ISB"
-					? args.length === 4
-						? "trust"
-						: "cache"
-					: args[2].includes("sys.platform")
-						? "platform"
-						: "account"
-				: bin === "multipass"
-					? argv.join(" ")
-					: args.join(" ");
+		let line = args.join(" ");
+		if (bin === "multipass") line = argv.join(" ");
+		if (bin === "python3") {
+			if (args[3] === "task") line = args.slice(3).join(" ");
+			else if (args[0] === "-ISB") line = args.length === 4 ? "trust" : "cache";
+			else line = args[2].includes("sys.platform") ? "platform" : "account";
+		}
 		const answer = await reply(line);
 		options?.onOutput?.(typeof answer === "string" ? answer : JSON.stringify(answer), context, { stream: "stdout" });
 		return { ok: true, value: { exitCode: 0 } };

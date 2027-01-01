@@ -11,7 +11,7 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-/** One command on the orchestrator. Only the read-only shortcut uses Python. */
+/** One command on the orchestrator. Python helpers also run there, never in the browser. */
 export type Cli = (args: string[], program?: "python3") => Promise<string>;
 export type Reading = {
 	hadInput: boolean;
@@ -54,10 +54,33 @@ function label(value: unknown) {
 	return value;
 }
 
+// A modest history of long goals exceeds the relay's 1 MiB limit. Keep goals and responses on
+// the orchestrator. Project the entire list or fail; never accept an idle prefix of a truncated list.
+const taskStates = `
+import json, subprocess, sys
+with subprocess.Popen(['./.local/bin/noca', *sys.argv[1:]], stdout=subprocess.PIPE) as proc:
+    try:
+        limit = 32 * 1024 * 1024
+        raw = proc.stdout.read(limit+1)
+        if len(raw) > limit or proc.wait() != 0: sys.exit(1)
+    finally:
+        if proc.poll() is None: proc.kill()
+data = json.loads(raw)
+if not isinstance(data, dict) or set(data) != {'tasks'} or not isinstance(data['tasks'],list): sys.exit(1)
+rows = []
+for t in data['tasks']:
+    row = {'task_id':t['task_id'], 'state':t['state']}
+    if t['state']=='paused' and str(t.get('reason')).strip().lower()=='stopped': row['reason']='stopped'
+    rows.append(row)
+print(json.dumps({'tasks':rows}, separators=(',',':')))
+`;
+
 /** v0.0.2 cmd/task.go:runTaskList and internal/harnesscli:{ActiveTask,normalizeNativeTask}.
  * No pagination. Never infer idle from a missing array, an unfamiliar state or two active rows. */
-export async function activeTask({ sandbox }: Pick<Profile, "sandbox">, cli: Cli) {
-	const list = decode(await cli(["task", "list", sandbox]));
+export async function activeTask({ sandbox }: Pick<Profile, "sandbox">, cli: Cli, project = true) {
+	const args = ["task", "list", sandbox];
+	// Non-live legacy starts do not require host Python. They keep the normal output limit.
+	const list = decode(project ? await cli(["-ISB", "-c", taskStates, ...args], "python3") : await cli(args));
 	if (Object.keys(list).length !== 1 || !Array.isArray(list.tasks)) throw cliFailure();
 	const ids = new Set<string>();
 	let active: { task: string; state: string } | undefined;

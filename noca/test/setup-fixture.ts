@@ -64,9 +64,11 @@ export function inventory() {
 	const calls: string[] = [];
 	const cli: Cli = async (args, program) => {
 		const line = program
-			? args.length === 3
-				? "cache"
-				: `post ${args.slice(3, 5).join(" ")}`
+			? args[3] === "task"
+				? args.slice(3).join(" ")
+				: args.length === 3
+					? "cache"
+					: `post ${args.slice(3, 5).join(" ")}`
 			: args.join(" ").replace(/ --output json$/, "");
 		calls.push(line);
 		if (line.startsWith("post ")) return String(answers.get(line) ?? "ok");
