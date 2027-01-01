@@ -1,11 +1,11 @@
 import type { Cli } from "./cli.ts";
 import { prompt, type Route, type Runtime } from "./setup.ts";
 
-// One request from the account running NOCA, like skills/noca-model/smoke.py. Isolated Python, no shell, proxies,
+// One inference from the account running NOCA, like skills/noca-model/smoke.py. Isolated Python, no shell, proxies,
 // redirects, keys, files or tool execution. Even a malformed or enormous model response stays on that machine.
 const smoke = String.raw`
 import base64, http.client, json, struct, sys, zlib
-mode, alias, color = sys.argv[1:]
+mode, alias, color, pid = sys.argv[1:]
 colors = {'red': b'\xff\0\0', 'green': b'\0\xff\0', 'blue': b'\0\0\xff'}
 def chunk(tag, data):
     return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag+data))
@@ -43,10 +43,18 @@ def check(raw):
 
 conn = http.client.HTTPConnection('127.0.0.1', 8090, timeout=30)
 try:
-    conn.request('POST', path, json.dumps(body), {'Content-Type':'application/json'})
+    # The CLI's healthy flag omits a pending credential reload: an old configuration might still be serving.
+    conn.request('GET', '/health')
     reply = conn.getresponse()
-    raw = reply.read(1048577)
-    print('ok' if reply.status == 200 and len(raw) <= 1048576 and check(raw) else 'failed')
+    raw = reply.read(4097)
+    live = json.loads(raw) if reply.status == 200 and len(raw) <= 4096 else {}
+    if live.get('pid') != int(pid) or live.get('status') != 'ok' or live.get('credential_reload_pending') is not False:
+        print('changed')
+    else:
+        conn.request('POST', path, json.dumps(body), {'Content-Type':'application/json'})
+        reply = conn.getresponse()
+        raw = reply.read(1048577)
+        print('ok' if reply.status == 200 and len(raw) <= 1048576 and check(raw) else 'failed')
 except (LookupError, TypeError, ValueError, RecursionError):
     print('failed')
 except (OSError, http.client.HTTPException):
@@ -55,7 +63,10 @@ finally:
     conn.close()
 `;
 
-export async function testModel(cli: Cli, runtime: Runtime, { alias, color }: Route) {
-	const answer = await cli(["-ISB", "-c", smoke, runtime, alias, color], "python3").catch(() => "");
-	return answer.trim() === "ok" ? "passed" : answer.trim() === "failed" ? "failed" : "unknown";
+export async function testModel(cli: Cli, runtime: Runtime, { alias, color }: Route, pid: number) {
+	const answer = (
+		await cli(["-ISB", "-c", smoke, runtime, alias, color, String(pid)], "python3").catch(() => "")
+	).trim();
+	if (answer === "changed" || answer === "failed") return answer;
+	return answer === "ok" ? "passed" : "unknown";
 }

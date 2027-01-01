@@ -41,6 +41,7 @@ it("reports only known fields, rejects missing flags, controllers, duplicate lin
 	answers.set("vm list", { vms: [vm, { ...vm, id: "other" }] });
 	const ambiguous = await check();
 	assert.equal(ambiguous.sandboxes[0]?.link, "mismatch");
+	assert.equal(ambiguous.desktops[0]?.link, "mismatch");
 	assert.equal(ambiguous.sandboxes[0]?.vm, undefined);
 	assert.equal(ambiguous.desktops[1]?.state, "unreachable");
 	answers.set("vm list", { vms: [vm, vm] });
@@ -52,6 +53,10 @@ it("does not run gateway or sandbox commands when the OpenShell cache is missing
 	answers.set("cache", "missing");
 	assert.equal((await checkStatus(cli)).report.gateway, "missing");
 	assert.ok(!calls.some((line) => /gateway|sandbox|task/.test(line)));
+	calls.length = 0;
+	answers.set("version", "noca 0.0.2 (commit: OTHER, built: test)");
+	assert.equal((await checkStatus(cli)).report.cli, "unverified");
+	assert.deepEqual(calls, ["version"]);
 	calls.length = 0;
 	answers.delete("version");
 	assert.equal((await checkStatus(cli)).report.cli, "unreachable");
@@ -106,6 +111,15 @@ it("admits only makers using a machine and binds each model test to the connecti
 					fixture.calls.filter((line) => line.startsWith("post")),
 					["post native noca/planning", "post native noca/general", "post codex noca/general"],
 				);
+				fixture.answers.set("post native noca/planning", "");
+				const uncertain = await check();
+				const stopped = await setup.testModel({ runtime: "native", preview: uncertain }, c);
+				assert.deepEqual(
+					stopped.map((r) => r.result),
+					["unknown", "skipped"],
+				);
+				await assert.rejects(setup.testModel({ runtime: "native", preview: uncertain }, c));
+				assert.equal(fixture.calls.filter((line) => line.startsWith("post")).length, 4);
 			},
 			ctx,
 			{ principal },
@@ -124,7 +138,12 @@ class Fake:
     def __init__(self, host, port, timeout):
         assert (host,port)==('127.0.0.1',8090)
         self.status = 200
-    def request(self, method, path, text, headers):
+    def request(self, method, path, text=None, headers=None):
+        self.method = method
+        if method == 'GET':
+            assert path == '/health'
+            return
+        assert ANSWER not in ('pending','newPID')
         body = json.loads(text)
         chat = sys.argv[1] == 'native'
         assert method == 'POST' and path == ('/v1/chat/completions' if chat else '/v1/responses')
@@ -136,6 +155,8 @@ class Fake:
         assert zlib.decompress(png[41:]) == (b'\0'+b'\xff\0\0'*256)*256
     def getresponse(self): return self
     def read(self, size):
+        if self.method == 'GET':
+            return json.dumps({'pid':41 if ANSWER=='newPID' else 42,'status':'ok','credential_reload_pending':ANSWER=='pending'}).encode()
         fn = {'name':'report_color', 'arguments':json.dumps({'color':ANSWER})}
         if sys.argv[1]=='native':
             call = {'type':'function','id':'tool','function':fn}
@@ -147,7 +168,12 @@ class Fake:
 http.client.HTTPConnection = Fake
 `;
 	for (const runtime of ["native", "codex"] as const)
-		for (const answer of ["red", "blue"]) {
+		for (const [answer, result] of Object.entries({
+			red: "passed",
+			blue: "failed",
+			pending: "changed",
+			newPID: "changed",
+		})) {
 			const cli: Cli = async (args, program) => {
 				assert.equal(program, "python3");
 				return execFileSync(
@@ -156,9 +182,6 @@ http.client.HTTPConnection = Fake
 					{ encoding: "utf8" },
 				);
 			};
-			assert.equal(
-				await testModel(cli, runtime, { alias: aliases[1], color: "red", state: "ready" }),
-				answer === "red" ? "passed" : "failed",
-			);
+			assert.equal(await testModel(cli, runtime, { alias: aliases[1], color: "red", state: "ready" }, 42), result);
 		}
 });
