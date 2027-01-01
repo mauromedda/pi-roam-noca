@@ -22,7 +22,7 @@ import { type InputHandle, ScreenInput } from "./phone.tsx";
 import { PresenceView } from "./presence-view.tsx";
 import { Quality, type Stream } from "./quality.tsx";
 import styles from "./target.module.css";
-import type { Remote } from "./touch.ts";
+import { captured, type Remote } from "./touch.ts";
 import { mayRecover, retryDelays, type View } from "./watch.ts";
 
 // 1.5.0: later releases load with a top-level await, which Pi refuses in a page script.
@@ -72,11 +72,28 @@ function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
  * noVNC holds a drag with a layer over the whole page. One left from a viewer that ended meanwhile, or from this
  * plugin's code before an update, would swallow every click: the drag is ended and the layer goes.
  */
-function dropDrag() {
+function dropDrag(target: HTMLElement) {
+	const owner = captured();
+	if (owner?.isConnected && !target.contains(owner)) return;
 	const layer = document.getElementById("noVNC_mouse_capture_elem");
 	if (!layer) return;
 	if (layer.style.display !== "none") window.dispatchEvent(new MouseEvent("mouseup"));
 	layer.remove();
+}
+
+// Monitor both the retry delay and a replacement connection's handshake, never an established view.
+function untilHidden(area: HTMLElement, cancel: () => void) {
+	const check = () => {
+		if (document.hidden || !area.getClientRects().length) cancel();
+	};
+	const observer = new ResizeObserver(check);
+	observer.observe(area);
+	document.addEventListener("visibilitychange", check);
+	check();
+	return () => {
+		observer.disconnect();
+		document.removeEventListener("visibilitychange", check);
+	};
 }
 
 /** The VM's desktop, live, for people who manage the target. Nothing connects before a press. */
@@ -111,15 +128,17 @@ function Viewer({ held, running, embedded = false }: Props) {
 	useEffect(() => {
 		const target = box.current;
 		if (!shown || !target) return;
-		dropDrag();
+		dropDrag(target);
 		const socket = new WebSocket(new URL(shown.url, location.href.replace(/^http/, "ws")));
 		let left = false;
 		let connected = false;
+		let stop: (() => void) | undefined;
 		const leave = () => {
 			if (left) return;
 			left = true;
+			stop?.();
 			viewer.current = undefined;
-			dropDrag();
+			dropDrag(target);
 			rfb.disconnect();
 		};
 		const channel = channelOf(socket, (code) => {
@@ -136,6 +155,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.addEventListener("disconnect", () => {
 			if (left) return; // our own end: said already
 			left = true;
+			stop?.();
 			viewer.current = undefined;
 			setStream(undefined);
 			setState("screenLost");
@@ -146,6 +166,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.background = "transparent";
 		rfb.addEventListener("connect", () => {
 			if (left) return;
+			stop?.();
 			connected = true;
 			viewer.current = { rfb, channel };
 			setStream({ socket, rfb });
@@ -157,7 +178,14 @@ function Viewer({ held, running, embedded = false }: Props) {
 			if (viewer.current?.rfb === rfb) rfb.scaleViewport = true;
 		});
 		sized.observe(target);
+		if (shown.retries)
+			stop = untilHidden(target, () => {
+				if (connected || left) return;
+				leave();
+				setState("reconnect");
+			});
 		return () => {
+			stop?.();
 			sized.disconnect();
 			leave();
 		};
@@ -170,21 +198,14 @@ function Viewer({ held, running, embedded = false }: Props) {
 		if (answer.kind === "done" && answer.value.watchId === retryOf) return answer.value.url;
 	});
 	useEffect(() => {
-		if (!shown || state !== "recovering" || !shown.watchId) return;
+		if (!shown || state !== "recovering" || !shown.watchId || !frame.current) return;
 		const { watchId, retries } = shown;
 		const visit = generation.current;
 		let retired = false;
-		const area = frame.current;
-		const cancel = () => {
-			if (document.hidden || !area?.getClientRects().length) {
-				retired = true;
-				setState("reconnect");
-			}
-		};
-		const visibility = new ResizeObserver(cancel);
-		if (area) visibility.observe(area);
-		document.addEventListener("visibilitychange", cancel);
-		cancel();
+		const stop = untilHidden(frame.current, () => {
+			retired = true;
+			setState("reconnect");
+		});
 		const timer = setTimeout(async () => {
 			if (retired || visit !== generation.current) return;
 			const url = await renew(watchId);
@@ -196,8 +217,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		return () => {
 			retired = true;
 			clearTimeout(timer);
-			visibility.disconnect();
-			document.removeEventListener("visibilitychange", cancel);
+			stop();
 		};
 	}, [shown, state]);
 

@@ -244,6 +244,14 @@ it("commits accented input once, keeps the keyboard on rotation and cancels held
 		await page.screen.findByText(/Check the special characters/);
 		expected.push(0xe0, 0x42);
 		assert.deepEqual((await inputSeen()).down, expected);
+		paste(field, "€€€€€€");
+		await waitFor(async () => assert.ok((await inputSeen()).down.includes(0x010020ac)));
+		fingers(canvas).tap(0.7, 0.5);
+		const interrupted = (await inputSeen()).down;
+		await new Promise((r) => setTimeout(r, 350));
+		assert.deepEqual((await inputSeen()).down, interrupted);
+		assert.ok(interrupted.length < expected.length + 6);
+		expected.push(...interrupted.slice(expected.length));
 		paste(field, "not sent");
 		window.dispatchEvent(new Event("blur"));
 		await page.user.keyboard("{Escape}");

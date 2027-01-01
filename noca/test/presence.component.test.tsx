@@ -104,12 +104,18 @@ it("shows named pointers and a request without passing spectator input to VNC, c
 		);
 		source.dispatchEvent(new CustomEvent("noca-pointer", { bubbles: true, detail: { x: 0.5, y: 0.5 } }));
 		await aligned(0.5, 0.5);
+		// Closing the other view must not end the controller's physical drag.
+		dest.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+		const capture = document.getElementById("noVNC_mouse_capture_elem");
+		assert.ok(capture && capture.style.display !== "none");
 		watch.getByRole("button", button("Close desktop")).click();
 		await waitFor(() => {
 			assert.equal(marker(), null);
 			assert.equal(drive.queryByText(/Control requested/), null);
 			assert.equal(drive.queryByText(page.name), null);
 		});
+		assert.ok(capture.isConnected && capture.style.display !== "none");
+		window.dispatchEvent(new MouseEvent("mouseup"));
 		await page.setRole("viewer");
 		await waitFor(async () => assert.equal((await screenSeen()).open, 0));
 	} finally {

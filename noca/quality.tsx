@@ -6,17 +6,17 @@ import styles from "./target.module.css";
 import { Sample } from "./watch.ts";
 
 export type Stream = { socket: WebSocket; rfb: RFB };
-type Reading = ReturnType<Sample["finish"]> & { time: Date };
+type Reading = ReturnType<Sample["finish"]> & { time: Date; updated?: Date };
 
 // noVNC 1.5.0 has no public frame event. A true return from this instance's decoder marks one
 // complete framebuffer update, including continuous mode. Never count packets, rectangles or paints.
-function countFrames(rfb: RFB, sample: Sample) {
+function countFrames(rfb: RFB, completed: () => void) {
 	const instance = rfb as RFB & { _framebufferUpdate?: () => boolean };
 	const decode = instance._framebufferUpdate;
 	if (typeof decode !== "function" || !Object.isExtensible(instance)) return;
 	instance._framebufferUpdate = () => {
 		const complete = decode.call(rfb);
-		if (complete) sample.frames++;
+		if (complete) completed();
 		return complete;
 	};
 	return () => {
@@ -30,7 +30,11 @@ function Readings({ stream: { socket, rfb } }: { stream: Stream }) {
 	const [reading, set] = useState<Reading>();
 	useEffect(() => {
 		const sample = new Sample(performance.now());
-		const restore = countFrames(rfb, sample);
+		let lastFrame: number | undefined;
+		const restore = countFrames(rfb, () => {
+			sample.frames++;
+			lastFrame = Date.now();
+		});
 		const receive = ({ data }: MessageEvent) => {
 			if (typeof data === "string") sample.answer(data, performance.now());
 			else sample.bytes += data.byteLength;
@@ -41,7 +45,11 @@ function Readings({ stream: { socket, rfb } }: { stream: Stream }) {
 		socket.addEventListener("message", receive);
 		probe();
 		const id = setInterval(() => {
-			set({ ...sample.finish(performance.now(), !!restore), time: new Date() });
+			set({
+				...sample.finish(performance.now(), !!restore),
+				time: new Date(),
+				...(lastFrame && { updated: new Date(lastFrame) }),
+			});
 			probe();
 		}, 2000);
 		return () => {
@@ -55,7 +63,8 @@ function Readings({ stream: { socket, rfb } }: { stream: Stream }) {
 		<div data-selectable="" data-noca-quality="">
 			{t("viewerRtt")}: {format(reading?.latency)} ms · {t("viewerIncoming")}: {format(reading?.bytes)} B/s ·{" "}
 			{t("viewerFrames")}: {format(reading?.frames)} FPS · {t("viewerSample")}:{" "}
-			{reading?.time.toLocaleTimeString(locale) ?? "—"}
+			{reading?.time.toLocaleTimeString(locale) ?? "—"} · {t("lastFrame")}:{" "}
+			{reading?.updated?.toLocaleTimeString(locale) ?? "—"}
 		</div>
 	);
 }

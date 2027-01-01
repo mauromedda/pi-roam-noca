@@ -5,7 +5,9 @@ export type View = { url: string; control: boolean; watchId?: string; retries: n
 export const retryDelays = [1000, 2000, 4000];
 export function mayRecover(view: View, connected: boolean, code: number) {
 	return (
-		!view.control && !!view.watchId && (connected || view.retries > 0) && (code === SCREEN_TRANSPORT || code === 1006)
+		!view.control &&
+		!!view.watchId &&
+		((connected && code === 1006) || (code === SCREEN_TRANSPORT && (connected || view.retries > 0)))
 	);
 }
 

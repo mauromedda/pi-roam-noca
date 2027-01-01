@@ -8,7 +8,7 @@ it("only retries a lost watch, never a rejection or an attempt to control", () =
 	assert.deepEqual(retryDelays, [1000, 2000, 4000]);
 	for (const code of [1006, SCREEN_TRANSPORT]) {
 		assert.ok(mayRecover(watch, true, code));
-		assert.ok(mayRecover({ ...watch, retries: 1 }, false, code));
+		assert.equal(mayRecover({ ...watch, retries: 1 }, false, code), code === SCREEN_TRANSPORT);
 		assert.equal(mayRecover(watch, false, code), false);
 		assert.equal(mayRecover({ ...watch, control: true }, true, code), false);
 		assert.equal(mayRecover({ ...watch, watchId: undefined }, true, code), false);

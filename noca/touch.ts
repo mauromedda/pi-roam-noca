@@ -1,5 +1,8 @@
 import type { Channel, RFB } from "@novnc/novnc";
 
+// noVNC 1.5 uses a document-wide capture proxy. Another live view can own it.
+export const captured = () => (document as Document & { captureElement?: Element | null }).captureElement;
+
 export type Remote = { rfb: RFB; channel: Channel };
 export type TouchMode = "direct" | "trackpad";
 export type Button = "right" | "drag";
@@ -91,7 +94,7 @@ export function bindTouch(
 		// noVNC captures a physical drag on a page-wide layer. Let its own mouseup handler release it on blur.
 		if (mouse) {
 			const up = new MouseEvent("mouseup", mouse);
-			window.dispatchEvent(up);
+			if (captured() === canvas) window.dispatchEvent(up);
 			if (mouse) canvas.dispatchEvent(up);
 		}
 	}

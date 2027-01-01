@@ -29,7 +29,7 @@ export function bindKeys(
 		active = keys;
 		modifiers(keys);
 	}
-	function cancel() {
+	function cancelText() {
 		generation++;
 		window.clearTimeout(timer);
 		timer = undefined;
@@ -39,6 +39,9 @@ export function bindKeys(
 		committed = "";
 		if (typing) status();
 		typing = false;
+	}
+	function cancel() {
+		cancelText();
 		modify([]);
 		releaseDrag();
 		// noVNC 1.5 releases physical keys on *window* blur only, not when focus leaves its canvas.
@@ -111,6 +114,9 @@ export function bindKeys(
 		},
 		options,
 	);
+	// Touch suppresses native focus changes. Invalidate even a still-pending clipboard read before
+	// a tap can redirect its text. Do not clear the touch gesture or a held physical modifier.
+	frame.addEventListener("pointerdown", cancelText, options);
 	canvas.addEventListener("keyup", (event) => physical.delete(event.code), options);
 	field.addEventListener(
 		"keyup",
