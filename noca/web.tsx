@@ -37,6 +37,7 @@ import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
 import { Progress, SessionDesktop } from "./pane.tsx";
 import { paneMessages } from "./pane-messages.ts";
+import { phoneMessages } from "./phone-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Screen } from "./screen.tsx";
 import styles from "./target.module.css";
@@ -74,7 +75,11 @@ export default defineFacet((_host, self) => {
 			component: SessionDesktop,
 		}),
 	]);
-	self.contribute(Translations, [...messages.translations, ...paneMessages.translations]);
+	self.contribute(Translations, [
+		...messages.translations,
+		...paneMessages.translations,
+		...phoneMessages.translations,
+	]);
 });
 
 type View = ThingViewProps<typeof Target, ["name", "profile", "connection", "askEveryStep"]>;
