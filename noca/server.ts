@@ -29,19 +29,9 @@ import {
 	stop,
 	TaskNotFound,
 } from "./cli.ts";
-import {
-	hostLabel,
-	type Profile,
-	RUN,
-	type Run,
-	START_CHECK_MS,
-	type Stage,
-	Stored,
-	Target,
-	WORKING,
-} from "./contract.ts";
+import { hostLabel, type Profile, RUN, type Run, START_CHECK_MS, type Stage, Target, WORKING } from "./contract.ts";
 
-import { Prepare, serveDiscovery } from "./discovery.ts";
+import { Prepare, Profiles, serveDiscovery } from "./discovery.ts";
 import { ENDED, Follower, job, serveFollower, WAITING } from "./follower.ts";
 import { type Agent, expired, failureKeys, goalOf, goesOn, KeptRun, NO, reasonOf, YES } from "./goal.ts";
 import { accountId, activeTask, changing, controlAttempt } from "./handoff.ts";
@@ -53,12 +43,6 @@ import { serveResources } from "./resource-server.ts";
 import { Screens, serveScreens } from "./screens.ts";
 import { serveSetup } from "./setup.server.ts";
 
-const Profiles = nocaPlugin.thingValue(Target, "profiles", {
-	version: 2,
-	schema: Stored,
-	empty: null,
-	migrate: (old) => old as Profile | null,
-});
 type Ctx = CallCtx<PiRoamPrincipal>;
 const AskEveryStep = nocaPlugin.thingValue(Target, "ask-every-step", { version: 1, schema: bool(), empty: false });
 const TIME_LIMIT = "A page step failed. NOCA does not start another attempt after 10 minutes.";

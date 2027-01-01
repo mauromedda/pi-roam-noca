@@ -3,19 +3,23 @@ import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { Target } from "./contract.ts";
 
 /** Only what the caller can read here, including inherited desktops. No calls to the machines. */
-export async function listed(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
+export async function visibleTargets(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	const list = await ctx.get(ThingsList, { workspace, kind: Target.name, from: "" });
 	const watch = await list.list.watch(ctx);
 	const rows = watch.value.rows;
 	await watch.stop();
+	return rows.flatMap((row) => {
+		const target = idOf(Target, row);
+		return target && !row.hidden && row.ticks.includes("read") ? [{ target, name: row.name }] : [];
+	});
+}
+
+export async function listed(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	return Promise.all(
-		rows.flatMap((row) => {
-			const target = idOf(Target, row);
-			if (!target || row.hidden || !row.ticks.includes("read")) return [];
-			return ctx
-				.get(Target.contract, { workspace, thing: target })
-				.then((held) => ({ target, name: row.name, held }));
-		}),
+		(await visibleTargets(workspace, ctx)).map(async (row) => ({
+			...row,
+			held: await ctx.get(Target.contract, { workspace, thing: row.target }),
+		})),
 	);
 }
 

@@ -17,7 +17,7 @@ import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1
 import type { Cli } from "./cli.ts";
 import { Target } from "./contract.ts";
 import { checkStatus, routing, targetState } from "./diagnostics.ts";
-import { listed } from "./listed.ts";
+import { savedPairs } from "./discovery.ts";
 import { testModel } from "./model-test.ts";
 import { runOn } from "./reach.ts";
 import { freshFor, type Outcome, type Report, Setup, testRoutes } from "./setup.ts";
@@ -73,9 +73,8 @@ export function serveSetup(host: FacetHost<PiRoamPrincipal>) {
 					const { report, router, v } = await checkStatus(cli);
 					guard();
 					// As in discovery, never show a hidden target or attribute a dedicated SSH account to a Pi machine.
-					for (const { name, held } of await listed(workspace, ctx)) {
-						const p = held.profile?.value;
-						if (p?.machine === machine && held.connection?.value === null)
+					for (const { name, profile: p } of await savedPairs(workspace, ctx)) {
+						if (p?.machine === machine)
 							report.targets.push({ name, sandbox: p.sandbox, vm: p.vm, state: targetState(p, report, v) });
 					}
 					guard();
