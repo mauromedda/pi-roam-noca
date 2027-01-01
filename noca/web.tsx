@@ -11,6 +11,7 @@ import {
 	LanIcon,
 	MonitoringIcon,
 	NotAvailable,
+	plugin,
 	RowList,
 	type ThingViewProps,
 	thingPage,
@@ -21,13 +22,21 @@ import {
 	WarningIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
-import { composerPart, entryRenderer, toolCard, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	composerPart,
+	entryRenderer,
+	SessionParts,
+	sidePart,
+	toolCard,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import { LiveCard, NewsBody, Pending } from "./chat.tsx";
 import { ConnectionSection } from "./connection.tsx";
 import { hostLabel, LIVE_TOOL, NocaNews, type Report, Target, TargetView } from "./contract.ts";
 import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
+import { Progress, SessionDesktop } from "./pane.tsx";
+import { paneMessages } from "./pane-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Screen } from "./screen.tsx";
 import styles from "./target.module.css";
@@ -57,17 +66,16 @@ export default defineFacet((_host, self) => {
 	});
 	entryRenderer(self, NocaNews, NewsBody);
 	composerPart(self, { slot: "below", part: nocaPlugin.id("pending"), component: Pending });
-	self.contribute(Translations, messages.translations);
+	self.contribute(SessionParts, [
+		sidePart({
+			token: plugin(nocaPlugin.name).sidePart<undefined>("desktop"),
+			title: paneMessages.message("title"),
+			icon: ComputerIcon,
+			component: SessionDesktop,
+		}),
+	]);
+	self.contribute(Translations, [...messages.translations, ...paneMessages.translations]);
 });
-
-function Progress() {
-	const { t } = useMessages(messages);
-	return (
-		<output aria-label={t("loading")}>
-			<WorkingMark working />
-		</output>
-	);
-}
 
 type View = ThingViewProps<typeof Target, ["name", "profile", "connection", "askEveryStep"]>;
 /** The target's page: its name and connection, the live desktop, its tasks, a check, and the technical details. */
