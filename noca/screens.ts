@@ -1,8 +1,22 @@
 // The live desktop's sockets (`/x/hikma.noca/screen/<ticket>`). A person who may manage the target asks for one
 // (`openScreen`) and gets a single-use address signed in for that path only. The ticket says whether they may only
 // watch: `RfbRelay` enforces it. A socket ends as soon as they may not manage the target, or use its machine, any more.
-import { randomBytes } from "node:crypto";
-import { type Ctx, contribute, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { createHash, randomBytes } from "node:crypto";
+import {
+	arr,
+	type Context,
+	type Ctx,
+	contribute,
+	EpochMs,
+	epochOf,
+	type FacetHost,
+	type HandleOf,
+	invalid,
+	obj,
+	type PiRoamPrincipal,
+	str,
+	ThingId,
+} from "@earendil-works/pi-roam/v1";
 import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { abortWhenLost, Http, Things, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
@@ -25,6 +39,18 @@ import { PRESENCE } from "./presence-wire.ts";
 import { pipeAt, runAt, type Tools, type Where } from "./reach.ts";
 import { RfbRelay } from "./rfb.ts";
 import type { Pipe } from "./ssh.ts";
+
+// A successful task list can still be empty after dispatch. Guard aliases even if the original
+// target is never opened again. Keep no command, reply, host details or authority to act.
+const Launches = nocaPlugin.document("launches", {
+	version: 1,
+	schema: obj({ pending: arr(obj({ thing: ThingId, resource: str(), until: EpochMs })) }),
+	initial: () => ({ pending: [] }),
+	persist: true,
+	checkpointWhen: () => true,
+});
+type LaunchStore = Pick<HandleOf<typeof Launches>, "value" | "change">;
+const digest = (resource: string) => createHash("sha256").update(resource).digest("hex");
 
 const PATH = nocaPlugin.route("screen");
 const TICKET_MS = 60_000;
@@ -54,15 +80,13 @@ export class Screens {
 	readonly #open = new Set<Channel>();
 	readonly #writing = new Map<string, string>();
 	readonly #unsafe = new Set<string>();
-	// A successful `task list` may still be empty while a launcher is starting or its receipt was lost.
-	readonly #launching = new Map<string, { resource: string; until: number }>();
+	#launches?: LaunchStore;
 	#infrastructure = false;
 	#targets = 0;
 
 	#expire() {
 		const now = Date.now();
 		for (const [id, ticket] of this.#tickets) if (ticket.until <= now) this.#tickets.delete(id);
-		for (const [thing, attempt] of this.#launching) if (attempt.until <= now) this.#launching.delete(thing);
 		for (const { ticket, close } of this.#open) if (ticket.control && ticket.until <= now) close();
 	}
 
@@ -92,7 +116,7 @@ export class Screens {
 	 * require a quiet server during this bounded operation; unrelated task reads still proceed. */
 	async withInfrastructure<T>(_machine: string, operation: () => Promise<T>): Promise<T> {
 		this.#expire();
-		if (this.#infrastructure || this.#targets || this.#open.size || this.#tickets.size || this.#launching.size)
+		if (this.#infrastructure || this.#targets || this.#open.size || this.#tickets.size || this.#pending().length)
 			throw invalid("args", "Close desktop views and wait for pending changes", {
 				message: handoffMessages.message("viewers"),
 			});
@@ -121,11 +145,37 @@ export class Screens {
 		}
 	}
 
-	launch(thing: string, resource: string) {
-		this.#launching.set(thing, { resource, until: Date.now() + START_CHECK_MS });
+	bindLaunches(launches: LaunchStore) {
+		this.#launches = launches;
+		return () => {
+			if (this.#launches === launches) this.#launches = undefined;
+		};
 	}
-	observed(thing: string) {
-		this.#launching.delete(thing);
+
+	#store() {
+		if (!this.#launches) throw changing();
+		return this.#launches;
+	}
+
+	#pending() {
+		const now = Date.now();
+		return this.#store().value.pending.filter((entry) => entry.until > now);
+	}
+
+	/** Commit before dispatch. Prune expired guards on write; restarting never extends the deadline. */
+	launch(thing: ThingId, resource: string, ctx: Context) {
+		return this.#store().change((draft) => {
+			const now = Date.now();
+			draft.pending = draft.pending.filter((entry) => entry.thing !== thing && entry.until > now);
+			draft.pending.push({ thing, resource: digest(resource), until: epochOf(now + START_CHECK_MS) });
+		}, ctx);
+	}
+	async observed(thing: ThingId, ctx: Context) {
+		const store = this.#store();
+		if (!store.value.pending.some((entry) => entry.thing === thing)) return;
+		await store.change((draft) => {
+			draft.pending = draft.pending.filter((entry) => entry.thing !== thing);
+		}, ctx);
 	}
 
 	/** Inside a single follower.inTurn for this target. Nested receipts and retries share its line. */
@@ -135,8 +185,8 @@ export class Screens {
 		const held = this.#writing.get(resource);
 		if (held === thing) return operation();
 		if (held) throw changing();
-		for (const [other, attempt] of this.#launching)
-			if (other !== thing && attempt.resource === resource) throw changing();
+		const key = digest(resource);
+		if (this.#pending().some((entry) => entry.thing !== thing && entry.resource === key)) throw changing();
 		for (const ticket of this.#tickets.values()) if (ticket.resource === resource && ticket.control) throw inUse();
 		for (const { ticket } of this.#open) if (ticket.resource === resource && ticket.control) throw inUse();
 		this.#writing.set(resource, thing);
@@ -150,7 +200,11 @@ export class Screens {
 	admit(ticket: Omit<Ticket, "until">) {
 		this.#expire();
 		if (this.#infrastructure || this.#unsafe.has(ticket.object)) throw changing();
-		if (ticket.control && (this.#writing.get(ticket.resource) !== ticket.thing || this.#launching.has(ticket.thing)))
+		if (
+			ticket.control &&
+			(this.#writing.get(ticket.resource) !== ticket.thing ||
+				this.#pending().some((entry) => entry.thing === ticket.thing))
+		)
 			throw changing();
 		const id = randomBytes(24).toString("base64url");
 		this.#tickets.set(id, { ...ticket, until: Date.now() + TICKET_MS });
@@ -205,6 +259,11 @@ export function screenOf(credentials: string) {
 
 export function serveScreens(host: FacetHost<PiRoamPrincipal>, screens: Screens) {
 	contribute(host, nocaPlugin.id("screen"), (self) => {
+		const launches = self.document(Launches);
+		self.open(
+			async () => screens.bindLaunches(launches),
+			(unbind) => unbind(),
+		);
 		const machines = self.registry(MachineConnections);
 		const tools: Tools = {
 			things: self.get(Things, {}),
