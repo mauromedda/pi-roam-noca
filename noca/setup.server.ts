@@ -63,7 +63,9 @@ export function serveSetup(host: FacetHost<PiRoamPrincipal>) {
 				};
 				return { where, cli };
 			}
-			let offer: { report: Report; host: WeakRef<MachineHost>; router: string } | undefined;
+			let offer:
+				| { preview: string; at: number; routes: Report["routes"]; host: WeakRef<MachineHost>; router: string }
+				| undefined;
 			return {
 				check: async (_, ctx) => {
 					offer = undefined;
@@ -79,27 +81,32 @@ export function serveSetup(host: FacetHost<PiRoamPrincipal>) {
 					guard();
 					if (where.host && router?.router === "ready" && report.routes.some((r) => r.state === "ready")) {
 						report.preview = randomUUID();
-						offer = { report, host: new WeakRef(where.host), router: JSON.stringify(router) };
+						offer = {
+							preview: report.preview,
+							at: report.at,
+							routes: report.routes,
+							host: new WeakRef(where.host),
+							router: JSON.stringify(router),
+						};
 					}
 					return report;
 				},
 				testModel: async ({ runtime, preview }, ctx) => {
 					const shown = offer;
 					const original = shown?.host.deref();
-					if (!shown || shown.report.preview !== preview || !original) throw forbidden("Check NOCA status again");
+					if (!shown || shown.preview !== preview || !original) throw forbidden("Check NOCA status again");
 					offer = undefined; // single-use, even on a lost response
 					const { cli } = reach(ctx, original);
 					const results: Outcome = [];
-					const routes = testRoutes(shown.report, runtime);
+					const routes = testRoutes(shown, runtime);
 					for (const route of routes) {
 						let result: Outcome[number]["result"] = "changed";
 						if (results.some((r) => r.result !== "passed")) result = "skipped";
-						else if (
-							routes.every((r) => r.state === "ready") &&
-							JSON.stringify(await routing(cli)) === shown.router &&
-							Date.now() - shown.report.at < freshFor
-						)
-							result = await testModel(cli, runtime, route);
+						else if (routes.every((r) => r.state === "ready") && Date.now() - shown.at < freshFor) {
+							const live = await routing(cli);
+							if (JSON.stringify(live) === shown.router && Date.now() - shown.at < freshFor)
+								result = await testModel(cli, runtime, route, live.pid);
+						}
 						results.push({ alias: route.alias, result });
 					}
 					guard();

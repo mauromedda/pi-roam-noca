@@ -62,7 +62,7 @@ export function inventory() {
 				: `post ${args.slice(3, 5).join(" ")}`
 			: args.join(" ").replace(/ --output json$/, "");
 		calls.push(line);
-		if (line.startsWith("post ")) return "ok";
+		if (line.startsWith("post ")) return String(answers.get(line) ?? "ok");
 		const answer = answers.get(line);
 		if (!answer) throw new Error("PRIVATE");
 		return typeof answer === "string" ? answer : JSON.stringify(answer);

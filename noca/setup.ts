@@ -53,17 +53,21 @@ const Outcome = arr(
 export type Outcome = Static<typeof Outcome>;
 
 /** Only people with target creation and machine Use; no CLI argument, URL, text or image from the page. */
-export const Setup = nocaPlugin.remote("setup", {
-	version: 1,
-	params: { workspace: WorkspaceId, machine: MachineId },
-	hostAddress: () => Server(),
-	admission: obj({}),
-	methods: {
-		check: method(obj({}), Report),
-		testModel: method(obj({ runtime: Runtime, preview: str({ min: 36, max: 36 }) }), Outcome),
+export const Setup = nocaPlugin.remote(
+	"setup",
+	{
+		version: 1,
+		params: { workspace: WorkspaceId, machine: MachineId },
+		hostAddress: () => Server(),
+		admission: obj({}),
+		methods: {
+			check: method(obj({}), Report),
+			testModel: method(obj({ runtime: Runtime, preview: str({ min: 36, max: 36 }) }), Outcome),
+		},
 	},
-});
+	{ linger: false },
+);
 
-export function testRoutes(report: Report, runtime: Runtime) {
+export function testRoutes(report: Pick<Report, "routes">, runtime: Runtime) {
 	return report.routes.filter((route) => runtime === "native" || route.alias === "noca/general");
 }
