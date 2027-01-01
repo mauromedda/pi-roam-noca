@@ -3,6 +3,10 @@ import { nocaPlugin } from "./plugin.ts";
 export const phoneMessages = nocaPlugin.messages(
 	{
 		en: {
+			ctrl: "Ctrl",
+			shift: "Shift",
+			alt: "Alt",
+			super: "Super",
 			touch: "Touch controls",
 			mode: "Touch mode",
 			direct: "Direct touch",
@@ -25,6 +29,10 @@ export const phoneMessages = nocaPlugin.messages(
 			dragHint: "Touch and slide to drag. Turn off Drag lock to drop.",
 		},
 		it: {
+			ctrl: "Ctrl",
+			shift: "Maiusc",
+			alt: "Alt",
+			super: "Super",
 			touch: "Comandi touch",
 			mode: "Modalità touch",
 			direct: "Tocco diretto",
@@ -49,6 +57,10 @@ export const phoneMessages = nocaPlugin.messages(
 			dragHint: "Tocca e scorri per trascinare. Disattiva il blocco per rilasciare.",
 		},
 		de: {
+			ctrl: "Strg",
+			shift: "Umschalt",
+			alt: "Alt",
+			super: "Super",
 			touch: "Touch-Steuerung",
 			mode: "Touch-Modus",
 			direct: "Direkte Eingabe",

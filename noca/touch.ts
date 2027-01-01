@@ -24,6 +24,7 @@ export function bindTouch(
 	let mode: TouchMode = "direct";
 	let button: Button | undefined;
 	let held = false;
+	let mouse: MouseEventInit | undefined;
 	const place = () => {
 		const image = canvas.getBoundingClientRect();
 		const frame = surface.getBoundingClientRect();
@@ -68,7 +69,7 @@ export function bindTouch(
 	function move(p: Point) {
 		cursor = { x: clamp(p.x), y: clamp(p.y) };
 		place();
-		box.dispatchEvent(new CustomEvent("noca-pointer", { bubbles: true, detail: cursor }));
+		box.dispatchEvent(new CustomEvent("noca-pointer", { bubbles: true, detail: { ...cursor } }));
 	}
 	function select(next?: Button) {
 		if (held) send(0);
@@ -80,13 +81,24 @@ export function bindTouch(
 	const fingers = new Map<number, Point>();
 	let single: { start: Point; anchor: Point; cursor: Point; moved: boolean } | undefined;
 	let pair: { span: number; zoom: number; anchor: Point; from: Point; zooming: boolean } | undefined;
+	let update = 0;
 	function cancel() {
+		cancelAnimationFrame(update);
+		update = 0;
 		fingers.clear();
 		single = pair = undefined;
 		select();
+		// noVNC captures a physical drag on a page-wide layer. Let its own mouseup handler release it on blur.
+		if (mouse) {
+			const up = new MouseEvent("mouseup", mouse);
+			window.dispatchEvent(up);
+			if (mouse) canvas.dispatchEvent(up);
+		}
 	}
-	function two(a: Point, b: Point) {
-		if (!pair) return;
+	function two() {
+		update = 0;
+		const [a, b] = fingers.values();
+		if (!pair || !a || !b) return;
 		const mid = middle(a, b);
 		const span = distance(a, b);
 		// Once pinching, moving the centre pans. Never fall through to scrolling, a click or a VM zoom shortcut.
@@ -149,9 +161,13 @@ export function bindTouch(
 		} else if (fingers.has(id)) {
 			if (event.type === "pointercancel" || event.type === "lostpointercapture") return cancel();
 			fingers.set(id, p);
-			const [a, b] = fingers.values();
-			if (a && b) two(a, b);
-			else one(p, event.type === "pointerup");
+			if (pair) {
+				// Browsers deliver each finger separately. Classifying half of a parallel scroll looks like a pinch.
+				if (event.type === "pointerup") {
+					cancelAnimationFrame(update);
+					two();
+				} else if (!update) update = requestAnimationFrame(two);
+			} else one(p, event.type === "pointerup");
 			if (event.type === "pointerup") {
 				fingers.delete(id);
 				single = pair = undefined;
@@ -181,7 +197,18 @@ export function bindTouch(
 			},
 			options,
 		);
-	surface.addEventListener("mousedown", cancel, options);
+	function physical(event: MouseEvent) {
+		if (event.type === "mousedown") {
+			cancel();
+			mouse = { button: event.button };
+		} else if (event.type === "mouseup") mouse = undefined;
+		if (mouse) {
+			mouse.clientX = event.clientX;
+			mouse.clientY = event.clientY;
+		}
+	}
+	for (const name of ["mousedown", "mousemove", "mouseup"] as const) canvas.addEventListener(name, physical, options);
+	if (!control) window.addEventListener("blur", cancel, { signal: listeners.signal });
 	const resize = new ResizeObserver(() => layout());
 	resize.observe(surface);
 	return {

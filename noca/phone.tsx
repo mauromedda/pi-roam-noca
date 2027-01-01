@@ -9,10 +9,10 @@ import screen from "./target.module.css";
 import { bindTouch, type Remote, type Button as TouchButton, type TouchMode } from "./touch.ts";
 
 const modifiers = [
-	[0xffe3, "Ctrl"],
-	[0xffe9, "Alt"],
-	[0xffe1, "Shift"],
-	[0xffeb, "Super"],
+	[0xffe3, "ctrl"],
+	[0xffe9, "alt"],
+	[0xffe1, "shift"],
+	[0xffeb, "super"],
 ] as const;
 const special = [
 	[0xff51, "left", "←"],
@@ -43,11 +43,12 @@ function keepVisible(frame: HTMLElement, input: HTMLInputElement) {
 		if (getComputedStyle(frame).position === "absolute") {
 			const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
 			frame.style.maxHeight = `${Math.max(0, bottom - frame.getBoundingClientRect().top)}px`;
+			frame.style.overflowY = "auto";
 		}
 		input.scrollIntoView({ block: "nearest" });
 	};
 	const reset = () => {
-		frame.style.maxHeight = "";
+		frame.style.maxHeight = frame.style.overflowY = "";
 	};
 	input.addEventListener("focus", resize);
 	input.addEventListener("blur", reset);
@@ -211,7 +212,7 @@ export function ScreenInput({ ref, frame, box, viewer, control, setTyping }: Pro
 								onPointerDown={(event) => event.preventDefault()}
 								onClick={() => keys.current?.key(key)}
 							>
-								{name}
+								{t(name)}
 							</Button>
 						))}
 						{special.map(([key, name, glyph]) => (
