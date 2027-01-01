@@ -63,7 +63,7 @@ export async function desktopFixture(port = 1, password = "none", windows: boole
 dir=$(dirname "$0")
 printf '%s\\n' "$*" >> "$dir/calls"
 case "$1 $2 $3" in
- 'vm list --output') echo '{"vms":[{"id":"desk-1","display_name":"Travel","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
+ 'vm list --output') if [ -e "$dir/slowView" ]; then sleep 1;fi; echo '{"vms":[{"id":"desk-1","display_name":"Travel","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
  'sandbox list --output') echo '{"sandboxes":[{"id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"},{"id":"apple","interface":"regular","agent_runtime":"codex","state":"ready","linked_vm":"mac"}]}';;
  'sandbox info apple') echo '{"sandbox":{"openshell_object_id":"original","id":"apple","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"mac"}}';;
  'sandbox info pi-native') echo '{"sandbox":{"openshell_object_id":"original","id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"}}';;
@@ -140,4 +140,8 @@ export async function replaceSandbox() {
 	const cli = `${caseServer().home}/.local/bin/noca`;
 	const original = await readFile(cli, "utf8");
 	await writeFile(cli, original.replaceAll('"openshell_object_id":"original"', '"openshell_object_id":"replacement"'));
+}
+
+export async function delayView() {
+	await writeFile(`${caseServer().home}/.local/bin/slowView`, "");
 }
