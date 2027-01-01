@@ -5,6 +5,7 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { KindMake } from "@earendil-works/pi-roam/v1/web/kit";
 import { waitFor, within } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
+import { nocaPlugin } from "../plugin.ts";
 import {
 	activeAttempt,
 	assertAliasBlocked,
@@ -421,14 +422,36 @@ it("forwards held key and drag releases to VNC before the next controller takes 
 	};
 	try {
 		const first = await take();
-		first.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true }));
-		first.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+		// Simulate a controller losing its outbound releases. Chrome may blur the canvas
+		// during layout; never let the client's own cleanup stand in for the server's.
+		const lost: number[] = [];
+		const send = WebSocket.prototype.send;
+		try {
+			WebSocket.prototype.send = function (data) {
+				if (
+					data instanceof Uint8Array &&
+					data[1] === 0 &&
+					((data[0] === 4 && data.length === 8) || (data[0] === 5 && data.length === 6)) &&
+					new URL(this.url).pathname.startsWith(`${nocaPlugin.route("screen")}/`)
+				) {
+					lost.push(data[0]);
+					return;
+				}
+				send.call(this, data);
+			};
+			first.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true }));
+			first.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+			window.dispatchEvent(new Event("blur"));
+		} finally {
+			WebSocket.prototype.send = send;
+		}
+		assert.deepEqual(lost.sort(), [4, 5]);
 		const down = [
 			[4, 1, 0, 0, 0, 0, 0, 97],
 			[5, 1, 0, 0, 0, 0],
 		];
 		await waitFor(async () => assert.deepEqual(await screenInput(), down), { timeout: 5000 });
-		// Revoke while held: the server closes the socket without waiting for the page to send ups.
+		// Only revocation on the server can release the held input at this point.
 		await page.setRole("viewer");
 		await waitFor(async () => assert.equal((await screenSeen()).open, 0), { timeout: 5000 });
 		await waitFor(() => assert.equal(document.querySelector("[data-noca-screen]"), null), { timeout: 5000 });
@@ -440,9 +463,12 @@ it("forwards held key and drag releases to VNC before the next controller takes 
 		await page.setRole("editor");
 		const next = await take();
 		next.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", bubbles: true }));
-		await waitFor(async () => assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98]]), {
-			timeout: 5000,
-		});
+		next.dispatchEvent(new KeyboardEvent("keyup", { key: "b", code: "KeyB", bubbles: true }));
+		await waitFor(
+			async () =>
+				assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98], [4, 0, 0, 0, 0, 0, 0, 98]]),
+			{ timeout: 5000 },
+		);
 	} finally {
 		page.render(null);
 		await screenEnd();
