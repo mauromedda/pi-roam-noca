@@ -30,14 +30,19 @@ export const Profiles = nocaPlugin.thingValue(Target, "profiles", {
 const Saved = nocaPlugin.local("saved-pair", {
 	version: 1,
 	params: { thing: TargetId },
-	members: { read: method(obj({ workspace: WorkspaceId }), Stored) },
+	members: { read: method(obj({}), Stored) },
 });
 export async function savedPairs(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
+	const who = ctx.principal;
+	if (who?.kind !== "person") return [];
+	const things = await ctx.get(Things, {});
 	return Promise.all(
-		(await visibleTargets(workspace, ctx)).map(async ({ target, name }) => ({
-			name,
-			profile: await (await ctx.get(Saved, { thing: target })).read({ workspace }, ctx),
-		})),
+		(await visibleTargets(workspace, ctx)).map(async ({ target, name }) => {
+			const held = await ctx.get(Saved, { thing: target });
+			const profile = await held.read({}, ctx);
+			const answer = await things.answerOf({ workspace, thing: target, callerKey: callerKey(who) }, ctx);
+			return { name, profile: answer?.ticks.includes("read") ? profile : null };
+		}),
 	);
 }
 
@@ -53,14 +58,7 @@ export function serveDiscovery(host: FacetHost<PiRoamPrincipal>) {
 	host.serve(Saved, ({ thing }, self) => {
 		const profile = Profiles.at(self, thing);
 		const connection = Connections.at(self, thing);
-		const things = self.get(Things, {});
-		return {
-			read: async ({ workspace }, ctx) => {
-				if (ctx.principal?.kind !== "person") return null;
-				const answer = await things.answerOf({ workspace, thing, callerKey: callerKey(ctx.principal) }, ctx);
-				return answer?.ticks.includes("read") && !connection.value.value ? profile.value.value : null;
-			},
-		};
+		return { read: async () => (connection.value.value ? null : profile.value.value) };
 	});
 	host.serve(Prepare, (_params, self) => {
 		const machines = self.registry(MachineConnections);
