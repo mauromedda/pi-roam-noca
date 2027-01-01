@@ -40,7 +40,7 @@ import {
 	Target,
 	WORKING,
 } from "./contract.ts";
-import { openShellCache } from "./diagnostics.ts";
+
 import { Prepare, serveDiscovery } from "./discovery.ts";
 import { ENDED, Follower, job, serveFollower, WAITING } from "./follower.ts";
 import { type Agent, expired, failureKeys, goalOf, goesOn, KeptRun, NO, reasonOf, YES } from "./goal.ts";
@@ -137,12 +137,7 @@ export default defineFacet((host) => {
 	serveScreens(host, screens);
 	serveDiscovery(host);
 	serveSetup(host);
-	serveResources(host, screens.withInfrastructure.bind(screens), {
-		accountId,
-		activeTask,
-		openShellCache,
-		setUnsafe: screens.setUnsafe.bind(screens),
-	});
+	serveResources(host, screens);
 	thingServer(host, Target, {
 		values: [Profiles, AskEveryStep, Runs, Connections],
 		making: async ({ thing, input, by, workspace }, ctx) => {

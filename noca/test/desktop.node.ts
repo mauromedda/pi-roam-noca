@@ -5,6 +5,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { caseServer, owner } from "@earendil-works/pi-roam/v1/testing";
 import { Target } from "../contract.ts";
 import { Runs } from "../server.ts";
+import { cache } from "./cache.ts";
 import { fakeVnc } from "./vnc.node.ts";
 
 let vnc: Awaited<ReturnType<typeof fakeVnc>> | undefined;
@@ -95,6 +96,7 @@ export async function taskCalls() {
 }
 
 export async function desktopFixture(port = 1, password = "none", windows: boolean | "both" = false) {
+	await cache(caseServer().home);
 	const bin = `${caseServer().home}/.local/bin`;
 	await mkdir(bin, { recursive: true });
 	await taskStatus("running");

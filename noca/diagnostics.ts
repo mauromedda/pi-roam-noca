@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { activeTask, type Cli } from "./cli.ts";
 import { identifier, type Profile, sandboxName } from "./contract.ts";
+import { openShellCache, pinnedBuild, trustsDesktop } from "./prerequisites.ts";
 import { aliases, controllers, type Report, type Route, type State } from "./setup.ts";
 
 type Row = Record<string, unknown>;
@@ -85,24 +86,6 @@ export async function routing(cli: Cli) {
 	return { router, assignments, pid };
 }
 
-// v0.0.2 can fetch OpenShell from a *status* command. Require the installed cache and its expected version first.
-// A clean machine needs the operator, not an unattended installation. Never run an arbitrary manifest path.
-const cached = `
-import os, platform, subprocess, sys
-from pathlib import Path
-arch = {'arm64':'arm64','aarch64':'arm64','x86_64':'amd64'}[platform.machine()]
-root = Path(os.getenv('NOCA_CREDENTIAL_ROOT') or Path.home()/'.noca')/'openshell'
-if not (root/'gateway/manifest.yaml').is_file():
-    print('missing')
-else:
-    binary = root/'v0.1.4'/(sys.platform+'-'+arch)/'openshell'
-    version = subprocess.check_output([binary,'--version'], stderr=subprocess.STDOUT, timeout=5).split()[-1]
-    print('ok' if version in (b'0.1.4',b'v0.1.4') else 'unsupported')
-`;
-export async function openShellCache(cli: Cli): Promise<"ready" | "missing" | "unverified"> {
-	const cache = (await cli(["-ISB", "-c", cached], "python3").catch(() => "")).trim();
-	return cache === "ok" ? "ready" : cache === "missing" ? "missing" : "unverified";
-}
 async function gateway(cli: Cli): Promise<{ state: State; name?: string; server?: string }> {
 	const state = await openShellCache(cli);
 	if (state !== "ready") return { state };
@@ -153,7 +136,7 @@ export async function checkStatus(cli: Cli) {
 	const at = Date.now();
 	const build = (await cli(["version"]).catch(() => "")).trim();
 	const version = /^noca (\d{1,4}\.\d{1,4}\.\d{1,4})(?: |$)/.exec(build)?.[1];
-	const pinned = build.startsWith("noca 0.0.2 (commit: 0807956d52a0da2664259973ceb5d1e9122dd00f, built: ");
+	const pinned = pinnedBuild(build);
 	const report: Report = {
 		at,
 		...(version ? { version } : {}),
@@ -194,6 +177,10 @@ export async function checkStatus(cli: Cli) {
 		};
 		report.desktops.push(item);
 		probes.push(async () => {
+			if (!(await trustsDesktop(cli, record))) {
+				item.state = "unverified";
+				return;
+			}
 			const services = await read(cli, "vm", "services", "status", vm);
 			for (const key of ["computer", "browser", "terminal"] as const)
 				item[key] = controller(services, vm, name, key);

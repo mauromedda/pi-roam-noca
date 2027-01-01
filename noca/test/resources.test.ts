@@ -78,6 +78,10 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 				assert.doesNotMatch(JSON.stringify(result), /PRIVATE|private-work|192\.0\.2/);
 				return held.preview({ stamp: result.stamp!, action }, c);
 			}
+			const pinned = mock.build;
+			mock.build = "other";
+			await assert.rejects(read());
+			mock.build = pinned;
 			mock.cache = "missing";
 			await assert.rejects(read());
 			assert.ok(!mock.calls.some((line) => line.startsWith("gateway")));
@@ -97,6 +101,13 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 			await assert.rejects(preview(unlink));
 			await assert.rejects(preview({ kind: "create", sandbox: "work" }));
 			await assert.rejects(preview({ kind: "create", sandbox: "--name" }));
+			mock.trusted = false;
+			const before = mock.calls.length;
+			await assert.rejects(preview(link));
+			assert.ok(!mock.calls.slice(before).some((line) => line.startsWith("vm services")));
+			mock.trusted = true;
+			await preview({ kind: "prepare" });
+			assert.ok(!mock.calls.includes("credentials doctor"));
 			mock.services[2]!.owned = false;
 			await assert.rejects(preview(link));
 			mock.services[2]!.owned = true;

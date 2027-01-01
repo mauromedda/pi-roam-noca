@@ -32,11 +32,11 @@ export const resourceMessages = nocaPlugin.messages(
 			createImpact:
 				"Pull the signed Native v0.0.2 image and allocate a sandbox on this gateway. It stays unlinked. This can take several minutes.",
 			prepareImpact:
-				"Download and provision the Multipass base and a new Ubuntu VM with controllers v0.0.2. Allow 6 CPUs, 8 GB RAM and 40 GB disk plus base storage. A failed setup may leave resources behind.",
+				"Download and provision the Multipass base and a new Ubuntu VM with controllers v0.0.2. Allow 6 CPUs, 8 GB RAM and 40 GB disk plus base storage. A failed setup may leave resources behind. On Linux, credential checks write a temporary test credential.",
 			linkImpact:
-				"Grant this sandbox access to the desktop, browser, terminal and signed-in accounts. NOCA changes policy and delivers credentials.",
+				"Grant this sandbox access to the desktop, browser, terminal and signed-in accounts. NOCA changes policy, delivers credentials and installs a persistent host relay for VM transfers and configured host MCP servers.",
 			unlinkImpact:
-				"Remove this sandbox’s desktop access. Saved targets that use this pair will stop working. No resource will be deleted.",
+				"Remove this sandbox’s desktop access. Saved targets that use this pair will stop working. NOCA removes the managed host relay, not the sandbox or desktop.",
 			confirm: "Confirm change",
 			working: "In progress. Closing this form does not stop the command. Check resources to follow it here.",
 			verified: "Change verified. Find desktops again to refresh the picker.",
@@ -77,11 +77,11 @@ export const resourceMessages = nocaPlugin.messages(
 			createImpact:
 				"Scarica l’immagine Native firmata v0.0.2 e alloca una sandbox su questo gateway. Resterà scollegata. Potrebbero servire diversi minuti.",
 			prepareImpact:
-				"Scarica e prepara la base Multipass e una nuova VM Ubuntu con i controller v0.0.2. Servono 6 CPU, 8 GB di RAM e 40 GB di disco oltre allo spazio per la base. In caso di errore potrebbero rimanere risorse parziali.",
+				"Scarica e prepara la base Multipass e una nuova VM Ubuntu con i controller v0.0.2. Servono 6 CPU, 8 GB di RAM e 40 GB di disco oltre allo spazio per la base. In caso di errore potrebbero rimanere risorse parziali. Su Linux il controllo scrive una credenziale di prova temporanea.",
 			linkImpact:
-				"Consenti a questa sandbox di accedere a desktop, browser, terminale e account connessi. NOCA cambia le regole e consegna le credenziali.",
+				"Consenti a questa sandbox di accedere a desktop, browser, terminale e account connessi. NOCA cambia le regole e consegna le credenziali. Installa un relay persistente sull’host per i trasferimenti di file e i server MCP configurati.",
 			unlinkImpact:
-				"Rimuovi l’accesso della sandbox al desktop. Le destinazioni salvate che usano la coppia smetteranno di funzionare. Nessuna risorsa sarà eliminata.",
+				"Rimuovi l’accesso della sandbox al desktop. Le destinazioni salvate che usano la coppia smetteranno di funzionare. NOCA rimuove il relay gestito sull’host, non la sandbox o il desktop.",
 			confirm: "Conferma modifica",
 			working: "In corso. Chiudere questo modulo non ferma il comando. Verifica le risorse per seguirlo qui.",
 			verified: "Modifica verificata. Cerca di nuovo i desktop per aggiornare la selezione.",
@@ -90,7 +90,7 @@ export const resourceMessages = nocaPlugin.messages(
 			unknown:
 				"Esito incerto. Non riprovare. Verifica le risorse e controlla in privato NOCA e Multipass per modifiche o operazioni incomplete.",
 			inspect: "Registra verifica privata",
-			ack: "Ho verificato la macchina originale, la fine del comando e la coerenza di gateway, credenziali, regole ed eventuali risorse parziali. Consentire nuove attività senza reinviare il comando?",
+			ack: "Ho verificato la macchina originale, la fine del comando e la coerenza di gateway, credenziali, regole ed eventuali risorse parziali. Su Linux il controllo scrive una credenziale di prova temporanea. Consentire nuove attività senza reinviare il comando?",
 			inspected: "Verifica registrata. Nessun comando reinviato. Verifica le risorse prima di altre modifiche.",
 		},
 		de: {
@@ -123,11 +123,11 @@ export const resourceMessages = nocaPlugin.messages(
 			createImpact:
 				"Das signierte Native-Image v0.0.2 herunterladen und eine Sandbox auf diesem Gateway erstellen. Sie bleibt unverknüpft. Dies kann mehrere Minuten dauern.",
 			prepareImpact:
-				"Multipass-Basis und neue Ubuntu-VM mit Controllern v0.0.2 herunterladen und einrichten. Plane 6 CPUs, 8 GB RAM und 40 GB Speicher plus Platz für die Basis ein. Bei Fehlern können Ressourcen zurückbleiben.",
+				"Multipass-Basis und neue Ubuntu-VM mit Controllern v0.0.2 herunterladen und einrichten. Plane 6 CPUs, 8 GB RAM und 40 GB Speicher plus Platz für die Basis ein. Bei Fehlern können Ressourcen zurückbleiben. Unter Linux wird ein temporärer Testzugang angelegt.",
 			linkImpact:
-				"Dieser Sandbox Zugriff auf Desktop, Browser, Terminal und angemeldete Konten geben. NOCA ändert die Richtlinie und überträgt Zugangsdaten.",
+				"Dieser Sandbox Zugriff auf Desktop, Browser, Terminal und angemeldete Konten geben. NOCA ändert die Richtlinie, überträgt Zugangsdaten und installiert einen dauerhaften Host-Relay für VM-Transfers und konfigurierte MCP-Server.",
 			unlinkImpact:
-				"Der Sandbox den Desktop-Zugriff entziehen. Gespeicherte Ziele mit diesem Paar funktionieren dann nicht mehr. Es werden keine Ressourcen gelöscht.",
+				"Der Sandbox den Desktop-Zugriff entziehen. Gespeicherte Ziele mit diesem Paar funktionieren dann nicht mehr. NOCA entfernt den verwalteten Host-Relay, nicht die Sandbox oder den Desktop.",
 			confirm: "Änderung bestätigen",
 			working:
 				"In Arbeit. Schließen des Formulars stoppt den Befehl nicht. Prüfe die Ressourcen, um den Stand zu sehen.",

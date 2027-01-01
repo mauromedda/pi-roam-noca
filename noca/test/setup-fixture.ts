@@ -20,7 +20,14 @@ export function inventory() {
 		linked_vm: "desk",
 		image_verification_skipped: false,
 	};
-	const vm = { id: "desk", status: "ready", display_name: "Travel", linked_sandbox: "work", username: "PRIVATE" };
+	const vm = {
+		kind: "local",
+		id: "desk",
+		status: "ready",
+		display_name: "Travel",
+		linked_sandbox: "work",
+		username: "PRIVATE",
+	};
 	const services = Object.entries(controllers).map(([name, port]) => ({
 		name,
 		port,

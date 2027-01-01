@@ -11,6 +11,7 @@ import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { SshHost } from "@earendil-works/pi-roam/v1/ssh";
 import { owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { Discovery, Target } from "../contract.ts";
+import { cache } from "./cache.ts";
 
 async function until(test: () => Promise<boolean>) {
 	for (let i = 0; i < 100; i++) {
@@ -83,6 +84,12 @@ esac\n`,
 		});
 	await assert.rejects(find(remote, true));
 	assert.equal(existsSync(`${slow}/calls`), false);
+	await mkdir(`${slow}/.noca/openshell/gateway`, { recursive: true });
+	await writeFile(`${slow}/.noca/openshell/gateway/manifest.yaml`, "");
+	await assert.rejects(find(remote));
+	assert.equal(existsSync(`${slow}/calls`), false);
+	await cache(slow);
+	await cache(server.home);
 	assert.equal((await find(remote)).rows[0]?.desktop?.system, "macOS");
 	const target = (machine: MachineId, extra = {}) =>
 		make("Desktop", Target.name, {

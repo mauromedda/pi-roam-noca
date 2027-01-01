@@ -20,6 +20,7 @@ import { type Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secr
 import { cliFailure, desktops, runnerBusy } from "./cli.ts";
 import type { Address, Profile, Target } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { openShellCache } from "./prerequisites.ts";
 import { type Pipe, type PipeEvents, pipeOver, runNoca, sshProblem } from "./ssh.ts";
 
 const MAX_OUTPUT = 1_048_576;
@@ -140,6 +141,8 @@ export async function findAt(tools: Access, where: Machine, ctx: Context) {
 	if (at.platform === "windows") return { install: "Windows" as const, rows: [] };
 	const check = await execute(at, ["/bin/sh", "-c", 'if [ ! -x "$1" ]; then uname -s; fi', "sh", binary(at)], 10, ctx);
 	if (check.trim()) return { install: check.trim() === "Darwin" ? ("Mac" as const) : ("Linux" as const), rows: [] };
+	if ((await openShellCache((args, program) => runOn(tools, where, args, ctx, program))) !== "ready")
+		throw cliFailure();
 	const rows = await desktops(async (args) => {
 		const host = await machineOf(tools, where, ctx);
 		return execute(host, [binary(host), ...args], 30, ctx);

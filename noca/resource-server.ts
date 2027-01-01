@@ -16,23 +16,15 @@ import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments
 import { callerKey, callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { cliFailure } from "./cli.ts";
+import { accountId } from "./handoff.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { changeResource, multipassList, runOn } from "./reach.ts";
-import {
-	type Commands,
-	idle,
-	plan,
-	type ResourceChecks,
-	receipt,
-	resources,
-	type Snapshot,
-	verified,
-} from "./resource-cli.ts";
+import { type Commands, idle, plan, receipt, resources, type Snapshot, verified } from "./resource-cli.ts";
 import { type Action, type Job, type Reading, Resources } from "./resource-contract.ts";
+import type { Screens } from "./screens.ts";
 
 type Scope = { machine: MachineId; workspace: WorkspaceId };
 type Context = Ctx<PiRoamPrincipal>;
-type Guard = <T>(machine: string, operation: () => Promise<T>) => Promise<T>;
 type RecordOfJob = { status: Job; uncertain?: Snapshot };
 type Review = {
 	stamp: string;
@@ -85,15 +77,15 @@ async function commands(
 }
 
 /** A lease on one inventory, bound to its principal/sign-in and this particular make form's machine. */
-async function recheck(review: Review, cmd: Commands, checks: ResourceChecks) {
-	if ((await checks.accountId(cmd.cli)) !== review.account) throw cliFailure();
-	const now = await resources(cmd.cli, checks);
+async function recheck(review: Review, cmd: Commands) {
+	if ((await accountId(cmd.cli)) !== review.account) throw cliFailure();
+	const now = await resources(cmd.cli);
 	if (review.at.binding !== now.binding || Date.now() >= review.expires) throw cliFailure();
 	return now;
 }
 
 /** Jobs belong to this Pi server, not a held object. No polling, restart or retry ever replays a mutation. */
-export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, checks: ResourceChecks) {
+export function serveResources(host: FacetHost<PiRoamPrincipal>, screens: Screens) {
 	const jobs = new Map<string, RecordOfJob>(); // actual account, across places and machine aliases
 	const life = withCancel(BACKGROUND_CONTEXT);
 	contribute(host, nocaPlugin.id("resource-jobs"), (self) => {
@@ -127,21 +119,21 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 					dispatched.resolve();
 				},
 			);
-			await guard(scope.machine, async () => {
-				const at = await recheck(review, cmd, checks);
-				await idle(at, cmd.cli, checks, review.expires);
+			await screens.withInfrastructure(scope.machine, async () => {
+				const at = await recheck(review, cmd);
+				await idle(at, cmd.cli, review.expires);
 				// Task lists can be slow. The original host, identities and links must still match.
-				await recheck(review, cmd, checks);
-				const args = await plan(at, action, cmd);
+				await recheck(review, cmd);
+				const args = await plan(at, action, cmd, true);
 				try {
 					const ack = receipt(at, action, await cmd.write(args));
-					await verified(at, await resources(cmd.cli, checks), action, ack, cmd.cli);
+					await verified(at, await resources(cmd.cli), action, ack, cmd.cli);
 					job.status = { ...job.status, state: "verified", created: ack.created };
 				} catch {
 					if (!sent) throw cliFailure();
 					job.status = { ...job.status, state: "unknown" };
 					job.uncertain = at;
-					if ("vm" in action) checks.setUnsafe(at.byBox.get(action.sandbox)!.object, true);
+					if ("vm" in action) screens.setUnsafe(at.byBox.get(action.sandbox)!.object, true);
 				}
 			});
 		};
@@ -170,13 +162,13 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 				inventory: async (_args, ctx): Promise<Reading> => {
 					held = undefined;
 					const cmd = await connect(ctx);
-					const account = await checks.accountId(cmd.cli);
+					const account = await accountId(cmd.cli);
 					const previous = jobs.get(account);
 					const job = previous?.status;
 					if (job?.state === "running") return { job };
 					let at: Snapshot;
 					try {
-						at = await resources(cmd.cli, checks);
+						at = await resources(cmd.cli);
 					} catch {
 						if (job?.state === "unknown") return { job };
 						throw cliFailure();
@@ -196,9 +188,9 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 					const review = take(stamp, ctx);
 					if (review.action || review.previous?.status.state === "unknown") throw cliFailure();
 					const cmd = await connect(ctx);
-					const at = await recheck(review, cmd, checks);
+					const at = await recheck(review, cmd);
 					await plan(at, action, cmd);
-					await idle(at, cmd.cli, checks, review.expires);
+					await idle(at, cmd.cli, review.expires);
 					held = { ...review, stamp: nonce(), action, expires: Date.now() + 120_000 };
 					return { stamp: held.stamp, action };
 				},
@@ -208,11 +200,11 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 					const job = review.previous;
 					const before = job?.uncertain;
 					if (review.action || job?.status.state !== "unknown" || !before) throw cliFailure();
-					return guard(scope.machine, async () => {
+					return screens.withInfrastructure(scope.machine, async () => {
 						const cmd = await connect(ctx);
-						const at = await recheck(review, cmd, checks);
-						await idle(at, cmd.cli, checks, review.expires);
-						await recheck(review, cmd, checks);
+						const at = await recheck(review, cmd);
+						await idle(at, cmd.cli, review.expires);
+						await recheck(review, cmd);
 						if (
 							jobs.get(review.account) !== job ||
 							before.gateway !== at.gateway ||
@@ -227,7 +219,7 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 								before.byVM.get(action.vm)?.identity !== at.byVM.get(action.vm)?.identity
 							)
 								throw cliFailure();
-							checks.setUnsafe(object, false);
+							screens.setUnsafe(object, false);
 						}
 						const status: Job = { ...job.status, state: "inspected" };
 						jobs.set(review.account, { status });

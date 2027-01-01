@@ -56,6 +56,8 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 		boxes: [work],
 		desktops: [desk],
 		cache: "ok",
+		trusted: true,
+		build: "0807956d52a0da2664259973ceb5d1e9122dd00f",
 		base: false,
 		account: "a".repeat(64),
 		task: "",
@@ -75,10 +77,12 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 				return state.account;
 			case "platform":
 				return "linux";
+			case "trust":
+				return state.trusted ? "ok" : "";
 			case "cache":
 				return state.cache;
 			case "version":
-				return "noca 0.0.2 (commit: 0807956d52a0da2664259973ceb5d1e9122dd00f, built: test)";
+				return `noca 0.0.2 (commit: ${state.build}, built: test)`;
 			case "gateway status --output json":
 				return { gateway, server: endpoint, status: "connected", ownership: "owned", lifecycle: "running" };
 			case "sandbox list --output json":
@@ -137,7 +141,9 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 		const line =
 			bin === "python3"
 				? args[0] === "-ISB"
-					? "cache"
+					? args.length === 4
+						? "trust"
+						: "cache"
 					: args[2].includes("sys.platform")
 						? "platform"
 						: "account"

@@ -1,15 +1,10 @@
 // NOCA 0.0.2 cmd/{sandbox,vm,gateway_managed,version}.go. Only the public projection leaves the server.
 import { createHash } from "node:crypto";
-import { type Cli, cliFailure } from "./cli.ts";
+import { activeTask, type Cli, cliFailure } from "./cli.ts";
 import { identifier, sandboxName } from "./contract.ts";
+import { openShellCache, pinnedBuild, trustsDesktop } from "./prerequisites.ts";
 import type { Action, Inventory } from "./resource-contract.ts";
 
-export type ResourceChecks = {
-	accountId(cli: Cli): Promise<string>;
-	openShellCache(cli: Cli): Promise<"ready" | "missing" | "unverified">;
-	activeTask(profile: { sandbox: string }, cli: Cli): Promise<{ task: string; state: string } | undefined>;
-	setUnsafe(object: string, unsafe: boolean): void;
-};
 export type Commands = {
 	cli: Cli;
 	multipass: () => Promise<string>;
@@ -86,9 +81,9 @@ function desktop(value: unknown) {
 }
 
 /** A complete, unambiguous reading. A missing reverse link is *not* a free desktop. */
-export async function resources(cli: Cli, checks: ResourceChecks) {
-	check(/^noca v?0\.0\.2 \(commit: [^\r\n]+, built: [^\r\n]+\)$/.test((await cli(["version"])).trim()));
-	check((await checks.openShellCache(cli)) === "ready");
+export async function resources(cli: Cli) {
+	check(pinnedBuild(await cli(["version"])));
+	check((await openShellCache(cli)) === "ready");
 	const g = decode(await cli(["gateway", "status", ...json]));
 	const gateway = name(g.gateway);
 	const endpoint = g.server;
@@ -124,7 +119,16 @@ export async function resources(cli: Cli, checks: ResourceChecks) {
 }
 export type Snapshot = Awaited<ReturnType<typeof resources>>;
 
-async function controllers(vm: string, cli: Cli) {
+async function controllers(desktopRecord: ReturnType<typeof desktop>, cli: Cli) {
+	const vm = desktopRecord.id;
+	const rows = decode(await cli(["vm", "list", ...json])).vms;
+	check(Array.isArray(rows));
+	const matches = rows.filter((v) => row(v).id === vm);
+	check(
+		matches.length === 1 &&
+			desktop(matches[0]).identity === desktopRecord.identity &&
+			(await trustsDesktop(cli, row(matches[0]))),
+	);
 	const status = decode(await cli(["vm", "services", "status", vm, ...json]));
 	const services = status.services;
 	check(status.vm === vm && status.state === "running" && Array.isArray(services) && services.length === 3);
@@ -135,15 +139,15 @@ async function controllers(vm: string, cli: Cli) {
 }
 
 /** Creation shares this gateway's registry. Never take a partial task list or a command error for idle. */
-export async function idle(at: Snapshot, cli: Cli, checks: ResourceChecks, expires: number) {
+export async function idle(at: Snapshot, cli: Cli, expires: number) {
 	for (const sandbox of at.byBox.keys()) {
-		check(Date.now() < expires && !(await checks.activeTask({ sandbox }, cli)));
+		check(Date.now() < expires && !(await activeTask({ sandbox }, cli)));
 	}
 	check(Date.now() < expires);
 }
 
 /** Only these four fixed commands can reach the write path. JSON mode skips create's optional link prompt. */
-export async function plan(at: Snapshot, action: Action, commands: Commands) {
+export async function plan(at: Snapshot, action: Action, commands: Commands, confirmed = false) {
 	const { cli } = commands;
 	switch (action.kind) {
 		case "create": {
@@ -156,7 +160,10 @@ export async function plan(at: Snapshot, action: Action, commands: Commands) {
 			const list = decode(await commands.multipass()).list;
 			check(Array.isArray(list) && list.every((v) => name(row(v).name) !== "noca-vm-base"));
 			const os = (await cli(["-IB", "-c", "import sys; print(sys.platform)"], "python3")).trim();
-			check(os === "darwin" || (os === "linux" && decode(await cli(["credentials", "doctor"])).status === "ready"));
+			check(
+				os === "darwin" ||
+					(os === "linux" && (!confirmed || decode(await cli(["credentials", "doctor"])).status === "ready")),
+			);
 			return ["vm", "create", "--service-tag", "v0.0.2", ...json];
 		}
 		case "link":
@@ -169,7 +176,7 @@ export async function plan(at: Snapshot, action: Action, commands: Commands) {
 			else check(box.vm === vm.id && vm.sandbox === box.id);
 			const info = decode(await cli(["sandbox", "info", box.id, ...json])).sandbox;
 			check(digest(sandbox(info, at.gateway, at.endpoint)) === digest(box));
-			await controllers(vm.id, cli);
+			await controllers(vm, cli);
 			return action.kind === "link" ? ["sandbox", "link", box.id, vm.id] : ["sandbox", "unlink", box.id];
 		}
 	}
@@ -214,7 +221,7 @@ export async function verified(
 	} else if (action.kind === "prepare") {
 		const v = ack.created && vms.get(ack.created);
 		check(v && v.identity === ack.identity && v.kind === "multipass" && !v.sandbox);
-		await controllers(v.id, cli);
+		await controllers(v, cli);
 		vms.delete(v.id);
 	} else {
 		const s = boxes.get(action.sandbox);
