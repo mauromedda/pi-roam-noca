@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	bool,
 	type Ctx as CallCtx,
@@ -756,16 +756,25 @@ export default defineFacet((host) => {
 						return {};
 					}),
 				...account(self, thing, connection, screens, inTurn, mayMove, changedAccount),
-				openScreen: async ({ control }, ctx) => {
+				openScreen: async ({ control, retryOf }, ctx) => {
 					const person = ctx.principal;
 					if (person?.kind !== "person" || person.signIn === undefined) throw cliFailure();
 					// The sandbox is still linked to this VM, and the caller may reach the orchestrator.
-					const path = await inTurn(async () => {
+					const ticket = await inTurn(async () => {
 						const { where, desktop, binding } = await checked(ctx);
-						return desktop.live ? screens.admit({ ...where, binding, control, person: person.person }) : null;
+						if (!desktop.live) return null;
+						// Only a comparison key, never a capability. A retry must pass the same checks as a new view.
+						const watchId = createHash("sha256")
+							.update(
+								JSON.stringify([thing, where.profile.machine, where.own?.hostKey, where.own?.address, binding]),
+							)
+							.digest("hex");
+						if (retryOf !== undefined && (control || retryOf !== watchId)) throw replaced();
+						return { path: screens.admit({ ...where, binding, control, person: person.person }), watchId };
 					});
-					if (!path) return { url: null };
-					return signIns.urlToken({ signIn: person.signIn, path }, ctx);
+					if (!ticket) return { url: null };
+					const { url } = await signIns.urlToken({ signIn: person.signIn, path: ticket.path }, ctx);
+					return control ? { url } : { url, watchId: ticket.watchId };
 				},
 			};
 		},

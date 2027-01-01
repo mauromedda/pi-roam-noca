@@ -134,3 +134,10 @@ export async function holdStart(on: boolean) {
 	if (on) await writeFile(path, "");
 	else await rm(path);
 }
+
+/** A new sandbox object behind the same names, desktop timestamp, password and address. */
+export async function replaceSandbox() {
+	const cli = `${caseServer().home}/.local/bin/noca`;
+	const original = await readFile(cli, "utf8");
+	await writeFile(cli, original.replaceAll('"openshell_object_id":"original"', '"openshell_object_id":"replacement"'));
+}

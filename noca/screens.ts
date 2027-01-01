@@ -7,7 +7,14 @@ import { abortWhenLost, Http, Things, type WebSocketHandle } from "@earendil-wor
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { identity } from "./cli.ts";
-import { SCREEN_AUTH, SCREEN_FORBIDDEN, SCREEN_GONE, SCREEN_UNAVAILABLE, Target } from "./contract.ts";
+import {
+	SCREEN_AUTH,
+	SCREEN_FORBIDDEN,
+	SCREEN_GONE,
+	SCREEN_TRANSPORT,
+	SCREEN_UNAVAILABLE,
+	Target,
+} from "./contract.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { pipeAt, runAt, type Tools, type Where } from "./reach.ts";
 import { RfbRelay } from "./rfb.ts";
@@ -143,7 +150,15 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 		});
 		socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => {
 			if (over) return;
-			if (!binary) return finish(SCREEN_UNAVAILABLE, "protocol");
+			if (!binary) {
+				const text =
+					data instanceof ArrayBuffer ? Buffer.from(data) : Array.isArray(data) ? Buffer.concat(data) : data;
+				if (text.length <= 16 && /^ping:[0-9]{1,10}$/.test(text.toString())) {
+					socket.send(`pong:${text.toString().slice(5)}`);
+					return;
+				}
+				return finish(SCREEN_UNAVAILABLE, "protocol");
+			}
 			relay.fromPage(Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer));
 		});
 		const opened = await pipeAt(
@@ -151,7 +166,7 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 			ticket,
 			vm.host,
 			vm.port,
-			{ data: (bytes) => relay.fromVm(bytes), end: () => finish(SCREEN_UNAVAILABLE, "ended") },
+			{ data: (bytes) => relay.fromVm(bytes), end: () => finish(SCREEN_TRANSPORT, "ended") },
 			ctx,
 		);
 		if (over) return opened.close();

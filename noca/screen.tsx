@@ -13,18 +13,19 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import novnc, { type Channel } from "@novnc/novnc";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useEffectEvent, useRef, useState } from "react";
 import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
 import { keysyms, MODIFIERS, pause, TYPE_MAX } from "./keys.ts";
 import { messages } from "./messages.ts";
+import { Quality, type Stream } from "./quality.tsx";
 import styles from "./target.module.css";
+import { mayRecover, retryDelays, type View } from "./watch.ts";
 
 // 1.5.0: later releases load with a top-level await, which Pi refuses in a page script.
 const RFB = "default" in novnc ? novnc.default : novnc;
 
 type Held = ThingViewProps<typeof Target, ["profile", "connection"]>["held"];
-type Shown = { url: string; control: boolean };
-type State = "connecting" | "live" | "screenLost" | "screenForbidden" | "screenAuth";
+type State = "connecting" | "recovering" | "reconnect" | "live" | "screenLost" | "screenForbidden" | "screenAuth";
 
 /** `socket` as noVNC takes it. The server's reason for an end goes to `ended`; noVNC only ever sees its own close. */
 function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
@@ -52,10 +53,13 @@ function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
 	};
 	socket.addEventListener("open", () => channel.onopen?.());
 	socket.addEventListener("message", ({ data }) => {
-		if (!closed) channel.onmessage?.({ data });
+		if (!closed && data instanceof ArrayBuffer) channel.onmessage?.({ data });
 	});
 	socket.addEventListener("close", ({ code }) => {
-		if (!closed) ended(code);
+		if (closed) return;
+		ended(code);
+		// With the raw socket already CLOSED noVNC skips channel.close(). Complete its disconnect too.
+		channel.close();
 	});
 	return channel;
 }
@@ -91,7 +95,8 @@ function Viewer({ held, running, embedded = false }: Props) {
 	const { t } = useMessages(messages);
 	const manage = held.can.manage;
 	const action = useAction(held);
-	const [shown, show] = useState<Shown>();
+	const [shown, show] = useState<View>();
+	const [stream, setStream] = useState<Stream>();
 	const [state, setState] = useState<State>("connecting");
 	const frame = useRef<HTMLDivElement>(null);
 	const box = useRef<HTMLDivElement>(null);
@@ -102,6 +107,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 	const [large, setLarge] = useState<number>();
 	const [paste, setPaste] = useState<"typing" | "pasteHere" | "pasteLong" | "pasteCheck">();
 	const stage = useRef<HTMLElement>(null);
+	const generation = useRef(0);
 
 	useEffect(() => {
 		const target = box.current;
@@ -109,6 +115,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		dropDrag();
 		const socket = new WebSocket(new URL(shown.url, location.href.replace(/^http/, "ws")));
 		let left = false;
+		let connected = false;
 		const leave = () => {
 			if (left) return;
 			left = true;
@@ -117,7 +124,13 @@ function Viewer({ held, running, embedded = false }: Props) {
 			rfb.disconnect();
 		};
 		const channel = channelOf(socket, (code) => {
+			if (left) return;
 			leave();
+			setStream(undefined);
+			if (mayRecover(shown, connected, code)) {
+				setState(shown.retries < retryDelays.length && !document.hidden ? "recovering" : "reconnect");
+				return;
+			}
 			setState(code === SCREEN_FORBIDDEN ? "screenForbidden" : code === SCREEN_AUTH ? "screenAuth" : "screenLost");
 		});
 		const rfb = new RFB(target, channel, { shared: true });
@@ -125,6 +138,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 			if (left) return; // our own end: said already
 			left = true;
 			viewer.current = undefined;
+			setStream(undefined);
 			setState("screenLost");
 		});
 		rfb.viewOnly = !shown.control; // the server enforces it too
@@ -133,7 +147,9 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.background = "transparent";
 		rfb.addEventListener("connect", () => {
 			if (left) return;
+			connected = true;
 			viewer.current = rfb;
+			setStream({ socket, rfb });
 			setState("live");
 			if (shown.control) rfb.focus({ preventScroll: true });
 		});
@@ -147,6 +163,44 @@ function Viewer({ held, running, embedded = false }: Props) {
 			leave();
 		};
 	}, [shown]);
+
+	// Retain the original watch identity, not its ticket. A late reply cannot reopen a closed or switched view.
+	const renew = useEffectEvent(async (retryOf: string) => {
+		if (!manage) return;
+		const answer = await action.run((ctx) => manage.openScreen({ control: false, retryOf }, ctx));
+		if (answer.kind === "done" && answer.value.watchId === retryOf) return answer.value.url;
+	});
+	useEffect(() => {
+		if (!shown || state !== "recovering" || !shown.watchId) return;
+		const { watchId, retries } = shown;
+		const visit = generation.current;
+		let retired = false;
+		const area = frame.current;
+		const cancel = () => {
+			if (document.hidden || !area?.getClientRects().length) {
+				retired = true;
+				setState("reconnect");
+			}
+		};
+		const visibility = new ResizeObserver(cancel);
+		if (area) visibility.observe(area);
+		document.addEventListener("visibilitychange", cancel);
+		cancel();
+		const timer = setTimeout(async () => {
+			if (retired || visit !== generation.current) return;
+			const url = await renew(watchId);
+			if (retired || visit !== generation.current) return;
+			if (!url) return setState("screenLost");
+			setState("connecting");
+			show({ url, control: false, watchId, retries: retries + 1 });
+		}, retryDelays[retries]);
+		return () => {
+			retired = true;
+			clearTimeout(timer);
+			visibility.disconnect();
+			document.removeEventListener("visibilitychange", cancel);
+		};
+	}, [shown, state]);
 
 	// Cmd+V or Ctrl+V: kept from the VM, whose own clipboard is another one, and given to a field that may receive it.
 	const live = state === "live" && shown?.control === true;
@@ -163,7 +217,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 	}, [live]);
 
 	// The keyboard's place follows the stage: to the desktop's frame as it opens, to the first button once it is gone.
-	const ended = shown !== undefined && state !== "connecting" && state !== "live";
+	const ended = shown !== undefined && state !== "connecting" && state !== "recovering" && state !== "live";
 	const framed = manage !== undefined && (action.pending || (shown !== undefined && !ended));
 	const was = useRef(framed);
 	useEffect(() => {
@@ -176,9 +230,9 @@ function Viewer({ held, running, embedded = false }: Props) {
 	// Said too, for those who don't see it: what the stage shows now. Nothing as the view opens.
 	const watching = state === "live" && shown?.control === false;
 	const says = framed
-		? t(live ? "controlling" : watching ? "watching" : "screenOpening")
+		? t(live ? "controlling" : watching ? "watching" : state === "recovering" ? "viewerRetry" : "screenOpening")
 		: ended
-			? t(state)
+			? t(state === "reconnect" ? "screenLost" : state)
 			: undefined;
 	useEffect(() => {
 		if (says && stage.current) announce(says, stage.current);
@@ -234,16 +288,23 @@ function Viewer({ held, running, embedded = false }: Props) {
 	};
 	const open = (control: boolean) =>
 		action.run(async (ctx) => {
-			setLarge(undefined);
-			show(undefined);
+			const visit = ++generation.current;
+			// A refused takeover leaves the spectator connected and able to request control.
+			if (!watching) {
+				setLarge(undefined);
+				show(undefined);
+				setStream(undefined);
+			}
 			setPaste(undefined);
-			const { url } = await manage.openScreen({ control }, ctx);
-			if (!url) return;
+			const { url, watchId } = await manage.openScreen({ control }, ctx);
+			if (!url || visit !== generation.current) return;
 			setState("connecting"); // the last one may have ended: the frame comes back first
-			show({ url, control });
+			show({ url, control, watchId, retries: 0 });
 		});
 	const close = () => {
+		generation.current++;
 		setLarge(undefined);
+		setStream(undefined);
 		show(undefined);
 	};
 	if (!framed)
@@ -259,7 +320,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 					) : null}
 					<div className={styles.inviteActions}>
 						<Button hierarchy="primary" iconStart={<VisibilityIcon />} onClick={() => open(false)}>
-							{t("view")}
+							{t(state === "reconnect" ? "viewerReconnect" : "view")}
 						</Button>
 						<Button hierarchy="secondary" iconStart={<KeyboardIcon />} onClick={() => open(true)}>
 							{t("takeControl")}
@@ -301,6 +362,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 											density="compact"
 											hierarchy="tertiary"
 											iconStart={shown.control ? <VisibilityIcon /> : <KeyboardIcon />}
+											disabled={action.pending}
 											onClick={() => open(!shown.control)}
 										>
 											{t(shown.control ? "justWatch" : "takeControl")}
@@ -355,6 +417,8 @@ function Viewer({ held, running, embedded = false }: Props) {
 						/>
 					)}
 					<output className={styles.pasteNote}>{paste && paste !== "pasteHere" ? t(paste) : null}</output>
+					{watching && <ErrorLine text={action.error} />}
+					{(watching || live) && stream && <Quality stream={stream} />}
 					<div className={styles.viewport}>
 						<div ref={box} className={styles.picture} role="application" aria-label={t("screenLabel")} />
 						{!live && !watching && (

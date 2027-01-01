@@ -574,3 +574,13 @@
 	width: 100%;
 	max-width: 48rem;
 }
+
+.quality {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	font-variant-numeric: tabular-nums;
+}
+.quality summary {
+	cursor: pointer;
+}
