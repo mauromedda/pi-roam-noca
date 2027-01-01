@@ -37,7 +37,7 @@ import { nocaPlugin } from "./plugin.ts";
 import { Presence } from "./presence.ts";
 import { PRESENCE } from "./presence-wire.ts";
 import { pipeAt, runAt, type Tools, type Where } from "./reach.ts";
-import { RfbRelay } from "./rfb.ts";
+import { INPUT_DRAIN_MS, RfbRelay } from "./rfb.ts";
 import type { Pipe } from "./ssh.ts";
 
 // A successful task list can still be empty after dispatch. Guard aliases even if the original
@@ -239,11 +239,33 @@ export class Screens {
 		this.#open.add(active);
 		const expiry = ticket.control ? setTimeout(close, LEASE_MS).unref() : undefined;
 		if (ticket.control) ticket.until = Date.now() + LEASE_MS;
+		let retired = false;
 		return {
-			controls: () => ticket.control && this.#open.has(active) && ticket.until > Date.now(),
-			leave: () => {
+			controls: () => ticket.control && !retired && ticket.until > Date.now(),
+			leave: (relay?: RfbRelay, pipe?: Pipe) => {
+				if (retired) return;
+				retired = true;
 				clearTimeout(expiry);
-				this.#open.delete(active);
+				let drain = false;
+				try {
+					drain = relay?.release() ?? false;
+					if (drain) pipe?.endInput?.();
+				} catch {
+					// A later write or EOF may fail after some releases were sent.
+					drain = true;
+				}
+				const finish = () => {
+					try {
+						pipe?.close();
+					} catch {
+						/* The VM may already have disconnected. */
+					}
+					this.#open.delete(active);
+				};
+				// Keep the reservation, not the grant. Pi's raw terminal has no half-close;
+				// both it and SSH get a bounded chance to forward releases before being killed.
+				if (drain && pipe) setTimeout(finish, INPUT_DRAIN_MS).unref();
+				else finish();
 			},
 		};
 	}
@@ -293,22 +315,12 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 	const finish = (code: number, why: string) => {
 		if (over) return;
 		over = true;
-		try {
-			relay?.release();
-		} catch {
-			/* The VM may already have disconnected. */
-		}
-		try {
-			pipe?.close();
-		} catch {
-			/* Still retire the lease and its holds. */
-		}
+		channel?.leave(relay, pipe);
 		for (const end of ends.splice(0)) end();
 		socket.close(code, why);
 	};
 	const channel = screens.enter(ticket, () => finish(SCREEN_FORBIDDEN, "changed"));
 	if (!channel) return finish(SCREEN_UNAVAILABLE, "busy");
-	ends.push(channel.leave);
 	/** Undone when the screen ends, or at once where it ended while something was still opening. */
 	const undo = (end: () => void) => {
 		if (over) end();

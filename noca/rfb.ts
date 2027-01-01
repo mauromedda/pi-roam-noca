@@ -28,6 +28,8 @@ const VNC = 2;
 // keyboard: the VM would read them in its own layout, so a person's "@" could arrive as another character.
 const DROPPED_ENCODINGS = new Set([-316, 0xc0a1e5ce | 0, -258]);
 const TEXT_MAX = 1_048_576;
+// RFB has no acknowledgement for key or pointer events. Give the last releases time to leave the pipe.
+export const INPUT_DRAIN_MS = 250;
 
 // Each step is recorded before its answer goes out, so a reply that comes back at once meets the next step.
 export class RfbRelay {
@@ -35,6 +37,7 @@ export class RfbRelay {
 	readonly #control: () => boolean;
 	readonly #held = new Map<number, Buffer>();
 	#drag?: Buffer;
+	#lastUp = -Infinity;
 	readonly #toVm: Out;
 	readonly #toPage: Out;
 	readonly #end: (why: RelayEnd) => void;
@@ -55,6 +58,9 @@ export class RfbRelay {
 	release() {
 		this.#pageStep = this.#vmStep = "ended";
 		this.#page = Buffer.alloc(0);
+		// noVNC may have sent its own key/button ups just before closing the socket.
+		const drain = this.#held.size > 0 || !!this.#drag || Date.now() - this.#lastUp < INPUT_DRAIN_MS;
+		this.#lastUp = -Infinity;
 		for (const down of this.#held.values()) {
 			down[1] = 0;
 			this.#toVm(down);
@@ -65,6 +71,7 @@ export class RfbRelay {
 			this.#toVm(this.#drag);
 			this.#drag = undefined;
 		}
+		return drain;
 	}
 
 	#fail(why: RelayEnd) {
@@ -212,11 +219,12 @@ export class RfbRelay {
 						return;
 					}
 					this.#held.set(key, Buffer.from(message));
-				} else this.#held.delete(key);
+				} else if (this.#held.delete(key)) this.#lastUp = Date.now();
 				return message;
 			}
 			case 5:
 				if (!this.#control()) return;
+				if (this.#drag && !message[1]) this.#lastUp = Date.now();
 				this.#drag = message[1] ? Buffer.from(message) : undefined;
 				return message;
 			default:

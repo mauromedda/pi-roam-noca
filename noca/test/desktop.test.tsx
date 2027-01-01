@@ -14,6 +14,7 @@ import {
 	screenDrop,
 	screenEnd,
 	screenFixture,
+	screenInput,
 	screenSeen,
 	taskCalls,
 	taskStatus,
@@ -399,6 +400,40 @@ it(
 		assert.match((await taskCalls())[2]!, /^task stop/);
 	},
 );
+
+it("forwards held key and drag releases to VNC before the next controller takes over", async () => {
+	const { page, press } = await taskPage(undefined, true);
+	const take = async () => {
+		await press("Take control");
+		await inPane().findByText("Live, in control", {}, { timeout: 9000 });
+		return document.querySelector<HTMLCanvasElement>("[data-noca-screen] canvas")!;
+	};
+	try {
+		const first = await take();
+		first.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true }));
+		first.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+		const down = [
+			[4, 1, 0, 0, 0, 0, 0, 97],
+			[5, 1, 0, 0, 0, 0],
+		];
+		await waitFor(async () => assert.deepEqual(await screenInput(), down));
+		// Revoke while held: the server closes the socket without waiting for the page to send ups.
+		await page.setRole("viewer");
+		await waitFor(async () => assert.equal((await screenSeen()).open, 0));
+		const released = await screenInput();
+		assert.deepEqual(released.slice(2).sort(), [
+			[4, 0, 0, 0, 0, 0, 0, 97],
+			[5, 0, 0, 0, 0, 0],
+		]);
+		await page.setRole("editor");
+		const next = await take();
+		next.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", bubbles: true }));
+		await waitFor(async () => assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98]]));
+	} finally {
+		page.render(null);
+		await screenEnd();
+	}
+});
 
 it("requires a fresh pause and explicit release before a human resume", { timeout: 45000 }, async () => {
 	const { page, state, begin, press } = await taskPage(undefined, true);

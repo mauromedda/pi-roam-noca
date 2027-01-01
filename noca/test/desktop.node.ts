@@ -16,6 +16,9 @@ export async function screenFixture(password: string) {
 export async function screenSeen() {
 	return { types: vnc?.types() ?? [], open: vnc?.open.size ?? 0, typed: vnc?.typed() ?? [] };
 }
+export async function screenInput() {
+	return vnc?.seen.filter(([type]) => type === 4 || type === 5) ?? [];
+}
 export async function screenDrop() {
 	for (const socket of vnc?.open ?? []) socket.destroy();
 }

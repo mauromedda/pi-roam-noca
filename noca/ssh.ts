@@ -11,7 +11,7 @@ const HOST = "noca-orchestrator";
 const ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/usr/local/bin:/opt/homebrew/bin", HOME: homedir(), LC_ALL: "C" };
 export type Outcome = { code: number | undefined; stdout: string; stderr: string };
 export type PipeEvents = { data: (bytes: Uint8Array) => void; end: () => void };
-export type Pipe = { write: (bytes: Uint8Array) => void; close: () => void };
+export type Pipe = { write: (bytes: Uint8Array) => void; endInput?: () => void; close: () => void };
 export type Pinned = { address: Address; hostKey: string };
 
 const u32 = (n: number) => {
@@ -190,7 +190,14 @@ export async function pipeOver(
 		child.stdin.on("error", end);
 		child.once("error", end);
 		child.once("close", end);
-		return { write: (bytes) => void child.stdin.write(bytes), close: () => void child.kill("SIGKILL") };
+		return {
+			write: (bytes) => void child.stdin.write(bytes),
+			// Flush queued input and send EOF. Some nc versions keep reading the VM until forced closed.
+			endInput: () => void child.stdin.end(),
+			close: () => {
+				if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+			},
+		};
 	} catch (error) {
 		await clean();
 		throw error;

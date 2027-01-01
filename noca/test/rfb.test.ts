@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { keysyms, pause } from "../keys.ts";
-import { type RelayEnd, RfbRelay, vncResponse } from "../rfb.ts";
+import { INPUT_DRAIN_MS, type RelayEnd, RfbRelay, vncResponse } from "../rfb.ts";
 import { Screens, screenOf } from "../screens.ts";
 
 const VERSION = Buffer.from("RFB 003.008\n");
@@ -108,8 +108,8 @@ it("checks each event separately and releases only forwarded keys and drag on re
 	const drag = Buffer.from([5, 1, 0, 3, 0, 4]);
 	r.at.fromPage(Buffer.concat([key, drag, key, key, drag]));
 	assert.deepEqual(r.vm(), Buffer.concat([key, drag]));
-	r.at.release();
-	r.at.release();
+	assert.equal(r.at.release(), true);
+	assert.equal(r.at.release(), false);
 	remaining = 1;
 	r.at.fromPage(key);
 	assert.deepEqual(r.vm(), Buffer.from([4, 0, 0, 0, 0, 0, 0, 97, 5, 0, 0, 3, 0, 4]));
@@ -207,6 +207,64 @@ it("fails closed without the server's launch store, including while it reopens",
 		screens.withInfrastructure("one", async () => 1),
 		/resource busy/,
 	);
+});
+
+it("retires input immediately but excludes controllers and writers until the release pipe closes", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+	const screens = new Screens();
+	bindLaunches(screens);
+	const first = ticket("first", "vm", true);
+	const next = ticket("alias", "vm", true);
+	const grant = (at: typeof first) => screens.change(at.thing, at, async () => token(screens.admit(at)));
+	const r = opened(() => channel.controls());
+	const events: (string | Buffer)[] = [];
+	const pipe = {
+		write: () => assert.fail("unexpected write"),
+		endInput: () => events.push(r.vm(), "eof"),
+		close: () => events.push("close"),
+	};
+	const channel = screens.enter(screens.take(await grant(first), principal)!, () => channel.leave(r.at, pipe))!;
+	const drag = Buffer.from([5, 1, 0, 3, 0, 4]);
+	r.vm();
+	r.at.fromPage(drag);
+	assert.deepEqual(r.vm(), drag);
+	screens.drop(first.thing);
+	assert.equal(channel.controls(), false);
+	r.at.fromPage(drag);
+	assert.equal(r.vm().length, 0);
+	t.mock.timers.tick(INPUT_DRAIN_MS - 1);
+	channel.leave(); // a second teardown must not free or extend the reservation
+	const up = Buffer.from([5, 0, 0, 3, 0, 4]);
+	assert.deepEqual(events, [up, "eof"]);
+	await assert.rejects(grant(next), /control/);
+	await assert.rejects(
+		screens.change(first.thing, first, async () => assert.fail("task ran")),
+		/control/,
+	);
+	await assert.rejects(
+		screens.withInfrastructure("host", async () => assert.fail("resource changed")),
+		/views/,
+	);
+	t.mock.timers.tick(1);
+	assert.deepEqual(events, [up, "eof", "close"]);
+	const replacement = screens.enter(screens.take(await grant(next), principal)!, () => replacement.leave())!;
+	assert.equal(replacement.controls(), true);
+	assert.equal(channel.controls(), false);
+	replacement.leave();
+});
+
+it("drains a final page key-up too, but not a watch or idle controller", (t) => {
+	t.mock.timers.enable({ apis: ["Date"] });
+	const up = Buffer.from([4, 1, 0, 0, 0, 0, 0, 97, 4, 0, 0, 0, 0, 0, 0, 97]);
+	for (const control of [false, true]) {
+		const r = opened(control);
+		r.at.fromPage(up);
+		assert.equal(r.at.release(), control);
+	}
+	const idle = opened(true);
+	idle.at.fromPage(up);
+	t.mock.timers.tick(INPUT_DRAIN_MS);
+	assert.equal(idle.at.release(), false);
 });
 
 it("keeps four views per target and refuses infrastructure changes while any view or mutation is pending", async () => {
