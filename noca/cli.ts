@@ -190,11 +190,24 @@ function desktop({ os, kind, created_at }: Row): Desktop {
 		return { created, system: "Ubuntu", live: kind === "multipass" };
 	return { created, system: platform === "linux" ? "Linux" : "?", live: false };
 }
+// A Multipass instance can be registered under two VM names. Never grant a second input
+// path through another record for the same address, even when both links look mutual.
+function uniqueDesktop(rows: Map<string, Row>, row: Row) {
+	const address = (r: Row) => (typeof r.address === "string" ? r.address.trim().toLowerCase() : "");
+	const host = address(row);
+	if (row.kind === "multipass" && !host) return false;
+	for (const other of rows.values()) {
+		if (other === row) continue;
+		if (row.linked_sandbox && other.linked_sandbox === row.linked_sandbox) return false;
+		if (host && (row.kind === "multipass" || other.kind === "multipass") && address(other) === host) return false;
+	}
+	return true;
+}
 export async function desktopOf({ vm, sandbox }: Profile, cli: Cli) {
 	const rows = await list(cli, "vm");
 	const row = rows.get(vm);
 	if (row?.linked_sandbox !== sandbox || row.status !== "ready") return;
-	for (const other of rows.values()) if (other !== row && other.linked_sandbox === sandbox) return;
+	if (!uniqueDesktop(rows, row)) return;
 	const info = desktop(row);
 	return info.created && info.system !== "?" ? info : undefined;
 }
@@ -223,6 +236,7 @@ export async function desktops(cli: Cli) {
 		const info = target && desktop(target);
 		let reason: Choice["reason"] = box && sandboxIssue(box);
 		if (!box || !target || target.linked_sandbox !== sandbox || box.linked_vm !== vm) reason ??= "unlinked";
+		else if (!uniqueDesktop(vms, target)) reason ??= "unverified";
 		else if (target.status !== "ready") reason ??= "notReady";
 		else if (!sandboxName.test(sandbox) || !identifier.test(vm) || !info?.created || info.system === "?")
 			reason ??= "unsupported";

@@ -10,6 +10,7 @@ import { chatFixture } from "./chat.node.ts";
 import {
 	calls,
 	desktopFixture,
+	pauseWithQuestion,
 	screenDrop,
 	screenEnd,
 	screenFixture,
@@ -207,21 +208,52 @@ it("keeps controls usable on a phone when language and theme change", async () =
 		);
 });
 
-it("recovers only the pane's watch during a chat task and delivers one result", { timeout: 60000 }, async () => {
+async function runningChat() {
 	const page = await componentPage({ viewport: { ...viewport, width: 2000 }, as: "editor" });
 	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
 	const id = await page.make(Target, {
 		name: "Travel",
 		input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: true },
 	});
+	return {
+		page,
+		start: async () => {
+			await taskStatus("running");
+			await open(page, id);
+			assert.equal(await calls(), "");
+			await page.user.click(document.querySelector<HTMLElement>("[contenteditable=true]")!);
+			await page.user.keyboard("Find flights{Enter}");
+			await inPane().findByText("Running", {}, { timeout: 30000 });
+		},
+	};
+}
+
+it(
+	"reports a simultaneous human question once even if Pause immediately returns Paused",
+	{ timeout: 50000 },
+	async () => {
+		const { page, start } = await runningChat();
+		await desktopFixture();
+		await start();
+		await pauseWithQuestion();
+		await page.user.click(inPane().getByRole("button", { name: "Pause" }));
+		await waitFor(() => assert.equal(document.querySelectorAll('[data-noca-news="question"]').length, 1), {
+			timeout: 12000,
+		});
+		assert.ok(page.screen.getByText("Continue with the next page?"));
+		assert.ok(!inPane().queryByRole("button", { name: "Resume" }));
+		assert.deepEqual(
+			(await taskCalls()).map((line) => line.split(" ")[1]),
+			["start", "pause"],
+		);
+	},
+);
+
+it("recovers only the pane's watch during a chat task and delivers one result", { timeout: 60000 }, async () => {
+	const { page, start } = await runningChat();
 	await screenFixture("s3cret");
 	try {
-		await taskStatus("running");
-		await open(page, id);
-		assert.equal(await calls(), "");
-		await page.user.click(document.querySelector<HTMLElement>("[contenteditable=true]")!);
-		await page.user.keyboard("Find flights{Enter}");
-		await inPane().findByText("Running", {}, { timeout: 30000 });
+		await start();
 		await page.user.click(inPane().getByRole("button", { name: "View desktop" }));
 		await inPane().findByText("Live, watching", {}, { timeout: 9000 });
 		await screenDrop();

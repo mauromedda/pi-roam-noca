@@ -679,9 +679,9 @@ it("lists only desktop labels and eligibility, never credentials, host addresses
 	};
 	const vms = [
 		vm,
-		{ ...vm, id: "mac", os: "macos-arm64", kind: "local", linked_sandbox: "lite" },
-		{ ...vm, id: "pc", os: "windows", kind: "byovm", linked_sandbox: "work" },
-		{ ...vm, id: "detached", linked_sandbox: "" },
+		{ ...vm, address: "other-mac", id: "mac", os: "macos-arm64", kind: "local", linked_sandbox: "lite" },
+		{ ...vm, address: "other-pc", id: "pc", os: "windows", kind: "byovm", linked_sandbox: "work" },
+		{ ...vm, address: "other-vm", id: "detached", linked_sandbox: "" },
 	];
 	const sandboxes = [
 		{ ...sandbox, last_error: "private" },
@@ -718,6 +718,9 @@ it("lists only desktop labels and eligibility, never credentials, host addresses
 		await desktopOf(profile, async () => JSON.stringify({ vms: [vm, { ...vm, id: "ambiguous" }] })),
 		undefined,
 	);
+	const alias = { ...vm, id: "second-name", linked_sandbox: "different", address: "PRIVATE" };
+	assert.equal(await desktopOf(profile, async () => JSON.stringify({ vms: [vm, alias] })), undefined);
+	assert.equal((await desktops(async () => JSON.stringify({ vms: [vm, alias], sandboxes })))[0]?.reason, "unverified");
 	for (const [desk, box, issue] of [
 		[{ status: "unreachable" }, {}, "notReady"],
 		[{}, { state: "starting" }, "notReady"],

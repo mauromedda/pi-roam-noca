@@ -104,14 +104,14 @@ export async function desktopFixture(port = 1, password = "none", windows: boole
 dir=$(dirname "$0")
 printf '%s\\n' "$*" >> "$dir/calls"
 case "$1 $2 $3" in
- 'vm list --output') if [ -e "$dir/slowView" ]; then sleep 1;fi; echo '{"vms":[{"id":"desk-1","display_name":"Travel","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
+ 'vm list --output') if [ -e "$dir/slowView" ]; then sleep 1;fi; echo '{"vms":[{"id":"desk-1","display_name":"Travel","address":"192.0.2.1","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
  'sandbox list --output') echo '{"sandboxes":[{"id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"},{"id":"apple","interface":"regular","agent_runtime":"codex","state":"ready","linked_vm":"mac"}]}';;
  'sandbox info apple') echo '{"sandbox":{"openshell_object_id":"original","id":"apple","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"mac"}}';;
  'sandbox info pi-native') echo '{"sandbox":{"openshell_object_id":"original","id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"}}';;
  'vm credentials desk-1') printf 'VNC  127.0.0.1:${port}\\nVNC_PASSWORD  ${password}\\n';;
  'vm services status') echo '{"vm":"desk-1","state":"running","services":[{"name":"browser","port":8001,"listening":true,"live":true,"ready":true,"owned":true}]}';;
  'task list pi-native'|'task list apple') if [ -e "$dir/tasks" ]; then cat "$dir/tasks"; else echo '{"tasks":[]}'; fi;;
- 'task pause pi-native') echo 'Running';;
+ 'task pause pi-native') if [ -e "$dir/onpause" ]; then mv "$dir/onpause" "$dir/status"; echo Paused; else echo Running;fi;;
  'task stop pi-native') echo 'Stopped';;
  'task respond pi-native')
    sed 's/"status":"pending"/"status":"answered"/g' "$dir/status" > "$dir/reply" && mv "$dir/reply" "$dir/status"
@@ -186,4 +186,22 @@ export async function replaceSandbox() {
 
 export async function delayView() {
 	await writeFile(`${caseServer().home}/.local/bin/slowView`, "");
+}
+
+export async function pauseWithQuestion() {
+	await writeFile(
+		`${caseServer().home}/.local/bin/onpause`,
+		JSON.stringify({
+			state: "paused",
+			task_id: "__ID__",
+			requests: [
+				{
+					id: "q",
+					kind: "input",
+					status: "pending",
+					payload: { question: "[CONFIRM] Continue with the next page?" },
+				},
+			],
+		}),
+	);
 }

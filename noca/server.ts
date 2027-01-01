@@ -759,8 +759,11 @@ export default defineFacet((host) => {
 						const run = current(task);
 						if (!run.binding || run.state !== "running") throw busy();
 						const at = await checked(ctx, run, reach(ctx, "manage"));
-						const state = await screens.change(thing, at, () => pause(at.profile, at.cli, run.task));
-						await save({ ...run, state }, ctx);
+						await screens.change(thing, at, () => pause(at.profile, at.cli, run.task));
+						// Even an immediate “Paused” contains no requests. The follower must record the
+						// fresh status (including a question saved concurrently) before handoff.
+						const { cursor: _, ...rest } = run;
+						await save({ ...rest, state: "pause_requested" }, ctx);
 						follow(ctx, true);
 						return {};
 					}),
