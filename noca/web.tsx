@@ -41,7 +41,9 @@ import { paneMessages } from "./pane-messages.ts";
 import { phoneMessages } from "./phone-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { presenceMessages } from "./presence-messages.ts";
+import { resourceMessages } from "./resource-messages.ts";
 import { Screen } from "./screen.tsx";
+import { setupMessages } from "./setup-messages.ts";
 import styles from "./target.module.css";
 import { Tasks } from "./tasks.tsx";
 
@@ -79,6 +81,8 @@ export default defineFacet((_host, self) => {
 	]);
 	self.contribute(Translations, [
 		...messages.translations,
+		...resourceMessages.translations,
+		...setupMessages.translations,
 		...handoffMessages.translations,
 		...paneMessages.translations,
 		...phoneMessages.translations,

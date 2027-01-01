@@ -40,6 +40,7 @@ import {
 	Target,
 	WORKING,
 } from "./contract.ts";
+import { openShellCache } from "./diagnostics.ts";
 import { Prepare, serveDiscovery } from "./discovery.ts";
 import { ENDED, Follower, job, serveFollower, WAITING } from "./follower.ts";
 import { type Agent, expired, failureKeys, goalOf, goesOn, KeptRun, NO, reasonOf, YES } from "./goal.ts";
@@ -48,7 +49,9 @@ import { messages } from "./messages.ts";
 import { type Pending, serveNews, withNews } from "./news.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Occupied, runAt, type Tools, type Where } from "./reach.ts";
+import { serveResources } from "./resource-server.ts";
 import { Screens, serveScreens } from "./screens.ts";
+import { serveSetup } from "./setup.server.ts";
 
 const Profiles = nocaPlugin.thingValue(Target, "profiles", {
 	version: 2,
@@ -133,6 +136,13 @@ export default defineFacet((host) => {
 	const screens = new Screens();
 	serveScreens(host, screens);
 	serveDiscovery(host);
+	serveSetup(host);
+	serveResources(host, screens.withInfrastructure.bind(screens), {
+		accountId,
+		activeTask,
+		openShellCache,
+		setUnsafe: screens.setUnsafe.bind(screens),
+	});
 	thingServer(host, Target, {
 		values: [Profiles, AskEveryStep, Runs, Connections],
 		making: async ({ thing, input, by, workspace }, ctx) => {

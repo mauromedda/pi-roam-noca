@@ -1,0 +1,44 @@
+.guide,
+.preview {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+.guide {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+.guide summary {
+	cursor: pointer;
+	font: var(--semantic-typography-ui-primary);
+}
+.guide > summary {
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
+.guide p,
+.guide ul,
+.guide ol {
+	margin-block: var(--semantic-dimension-space-gap-small);
+}
+.guide ol {
+	padding-inline-start: var(--semantic-dimension-space-padding-large);
+}
+.tree,
+.tree ul {
+	list-style: none;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+.tree li {
+	position: relative;
+}
+.guide li + li {
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+.tree li::before {
+	content: "";
+	position: absolute;
+	inset-inline-end: calc(100% + var(--semantic-dimension-space-gap-x-small));
+	inset-block-start: 0.65em;
+	inline-size: calc(var(--semantic-dimension-space-padding-medium) - var(--semantic-dimension-space-gap-x-small));
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
