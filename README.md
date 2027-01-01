@@ -6,7 +6,7 @@ You can answer questions in chat, watch a virtual desktop and take over when nee
 **Community project.** Not affiliated with or endorsed by NVIDIA or Earendil. NOCA is NVIDIA's computer-use agent.
 This plugin (`hikma.noca`) works with **NOCA 0.0.2** and **Pi Roam 1.12**.
 
-See the [roadmap](ROADMAP.md) for planned improvements to remote desktop, collaboration and setup.
+The [roadmap implementation](ROADMAP.md#implementation-and-evidence) is under review. The latest released version is **0.12.2**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-dark.png">
@@ -109,7 +109,8 @@ Only one person at a time can control a desktop through this Pi. Ask the control
 then choose **Take control** yourself. To give it back to NOCA, release control and explicitly **Resume**
 the paused task. An active Codex task can't pause. [Touch controls and presence](noca/README.md#the-live-desktop).
 
-Adding a target? Use **Find desktops** first. For a new installation or a missing pair, see
+The candidate needs Python 3 on the NOCA machine for discovery, setup and live control checks.
+Use **Find desktops** first. For a new installation or a missing pair, see
 [guided setup, diagnostics and resource changes](noca/README.md#guided-setup-and-diagnostics).
 
 ## When NOCA asks
@@ -174,7 +175,7 @@ The automated suite uses a temporary Pi, a fake NOCA CLI, a scripted chat agent 
 
 **Limits:** one task per sandbox. No Lite. Codex requires a separate sandbox and Responses; only a person can
 start it here and it runs without tool approvals. Only NOCA's Multipass desktops offer live view here. Use HTTPS
-or localhost and install `nc` on the NOCA machine. On-screen keyboard support is new since 0.12.2.
+or localhost and install `nc` on the NOCA machine. The new on-screen keyboard is not in 0.12.2.
 
 ## Help and contributions
 

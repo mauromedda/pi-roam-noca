@@ -5,7 +5,8 @@
 - Open a NOCA Desktop pane next to chat. Watch-only recovery rechecks the desktop and access. Inspect connection quality, use touch or trackpad mode and type with a soft keyboard.
 - Control is exclusive on a Pi server. Pause Native and wait for confirmation before taking over. Release control before resuming. See who's watching and optionally share pointers.
 - The new-target form adds operator steps, diagnostics, a map and separately authorized synthetic model tests. Admins can preview, confirm and verify supported sandbox, Multipass and link changes.
-- Requires Python 3 on the machine running NOCA for account checks. No change of automation engine. Live qualification remains open; see the roadmap.
+- A new server-only record keeps pending dispatch guards across restarts. Saved targets and task history are unchanged. Control, tickets, cursor positions and infrastructure jobs are not restored.
+- Requires Python 3 on the NOCA machine for discovery, setup and live desktop checks. No change of automation engine. Live qualification remains open; see [PR #1](https://github.com/mauromedda/pi-roam-noca/pull/1).
 
 ## [0.12.2]
 
