@@ -29,7 +29,7 @@ const Report = obj({
 	gatewayName: opt(str()),
 	router: State,
 	routes: arr(Route),
-	inventory: State,
+	inventory: oneOf("ready", "unreachable", "incomplete", "unknown"),
 	desktops: arr(
 		obj({ id: str(), name: str(), state: State, computer: State, browser: State, terminal: State, link: Link }),
 	),
@@ -38,6 +38,7 @@ const Report = obj({
 			id: str(),
 			runtime: opt(Runtime),
 			state: State,
+			image: oneOf("operatorImage", "imageSkipped", "imageRecorded", "unknown"),
 			activity: oneOf("busy", "idle", "unknown"),
 			link: Link,
 			vm: opt(str()),

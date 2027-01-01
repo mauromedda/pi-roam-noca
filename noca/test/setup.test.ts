@@ -45,7 +45,24 @@ it("reports only known fields, rejects missing flags, controllers, duplicate lin
 	assert.equal(ambiguous.sandboxes[0]?.vm, undefined);
 	assert.equal(ambiguous.desktops[1]?.state, "unreachable");
 	answers.set("vm list", { vms: [vm, vm] });
-	assert.equal((await check()).inventory, "unreachable");
+	assert.equal((await check()).inventory, "incomplete");
+});
+
+it("preserves supported rows beside a BYOVM name with spaces and never claims verification of a Codex image", async () => {
+	const { answers, cli, calls, box, vm } = inventory();
+	box.agent_runtime = "codex";
+	box.image_verification_skipped = true;
+	answers.set("vm list", { vms: [vm, { id: "Home Desktop", kind: "byovm", status: "ready" }] });
+	const { report } = await checkStatus(cli);
+	assert.equal(report.inventory, "incomplete");
+	assert.equal(report.desktops[0]?.state, "ready");
+	assert.equal(report.sandboxes[0]?.image, "operatorImage");
+	assert.equal(report.sandboxes[0]?.state, "ready");
+	assert.equal(report.sandboxes[0]?.link, "unknown");
+	assert.ok(!calls.some((line) => line.includes("Home Desktop")));
+	answers.set("vm list", { vms: [] });
+	answers.set("sandbox list", { sandboxes: [] });
+	assert.equal((await checkStatus(cli)).report.inventory, "ready");
 });
 
 it("does not run gateway or sandbox commands when the OpenShell cache is missing; a bad CLI stops discovery", async () => {
@@ -132,18 +149,37 @@ it("admits only makers using a machine and binds each model test to the connecti
 it("runs the actual isolated model script against fake HTTP, checks the PNG, protocol and exact structured call", async () => {
 	// Never open a socket, even if a future regression switches libraries or follows a redirect.
 	const mock = String.raw`
-import base64, http.client, json, socket, sys, zlib
+import base64, http.client, json, os, socket, stat, subprocess, sys, zlib
+from pathlib import Path
+from types import SimpleNamespace
 socket.socket = None
+sys.platform = 'darwin' if sys.argv[1]=='codex' else 'linux'
+os.environ['NOCA_CREDENTIAL_ROOT']='/account/.noca'
+Path.home = lambda: Path('/account')
+Path.resolve = lambda path, **kw: path
+Path.read_text = lambda path: '13' if ANSWER=='otherAccount' else '42'
+os.path.samefile = lambda a,b: ANSWER!='foreignExe'
+Path.lstat = lambda path: SimpleNamespace(st_uid=os.geteuid(), st_size=2, st_mode=stat.S_IFREG, st_nlink=1,
+    st_mtime=110 if path.name=='router.pid' else 90, st_ctime=103 if ANSWER=='stale' else 90)
+def inspect(args, **kw):
+    if args[0]=='/bin/ps':
+        uid = os.geteuid() + (ANSWER=='foreignUser')
+        return f'{uid} Thu Jan 1 00:01:40 1970 /account/.local/bin/noca _router-serve --router-config /account/.noca/router.yaml'.encode()
+    assert args[0] == ('/usr/sbin/lsof' if sys.platform=='darwin' else '/usr/bin/lsof')
+    if '-d' in args: return b'n/foreign' if ANSWER=='foreignExe' else b'n/account/.local/bin/noca'
+    return b'p13\nn127.0.0.1:8090' if ANSWER=='foreign' else b'p42\nn127.0.0.1:8090'
+subprocess.check_output = inspect
 class Fake:
     def __init__(self, host, port, timeout):
         assert (host,port)==('127.0.0.1',8090)
         self.status = 200
+        self.sock = None if ANSWER == 'closed' else object()
     def request(self, method, path, text=None, headers=None):
         self.method = method
         if method == 'GET':
             assert path == '/health'
             return
-        assert ANSWER not in ('pending','newPID')
+        assert ANSWER in ('red','blue'), 'blocked test must issue zero POSTs'
         body = json.loads(text)
         chat = sys.argv[1] == 'native'
         assert method == 'POST' and path == ('/v1/chat/completions' if chat else '/v1/responses')
@@ -156,7 +192,7 @@ class Fake:
     def getresponse(self): return self
     def read(self, size):
         if self.method == 'GET':
-            return json.dumps({'pid':41 if ANSWER=='newPID' else 42,'status':'ok','credential_reload_pending':ANSWER=='pending'}).encode()
+            return json.dumps({'pid':41 if ANSWER=='newPID' else 42,'status':'ok','routes':2,'providers':1,'credential_reload_pending':ANSWER=='pending'}).encode()
         fn = {'name':'report_color', 'arguments':json.dumps({'color':ANSWER})}
         if sys.argv[1]=='native':
             call = {'type':'function','id':'tool','function':fn}
@@ -173,6 +209,12 @@ http.client.HTTPConnection = Fake
 			blue: "failed",
 			pending: "changed",
 			newPID: "changed",
+			stale: "changed",
+			foreign: "changed",
+			foreignUser: "changed",
+			foreignExe: "changed",
+			otherAccount: "changed",
+			closed: "changed",
 		})) {
 			const cli: Cli = async (args, program) => {
 				assert.equal(program, "python3");

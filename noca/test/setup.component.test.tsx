@@ -35,7 +35,7 @@ it(
 			await page.screen.findByText(/My travel desktop/);
 			await page.user.click(page.screen.getByText(/Travel \(desk\)/));
 			await page.screen.findByText(/terminal :8002 · Ready/);
-			assert.match(document.body.textContent ?? "", /Linked both ways · Busy/);
+			assert.match(document.body.textContent ?? "", /Link recorded by NOCA · Busy/);
 			assert.doesNotMatch(document.body.textContent ?? "", /PRIVATE/);
 			await page.setViewport({ width: 390, height: 844, phone: true });
 			const run = page.screen.getByRole("button", { name: "Run a test" });

@@ -21,14 +21,17 @@ function records(value: unknown) {
 	return Array.isArray(value) && value.every(row) ? value : undefined;
 }
 function index(value: unknown, pattern: RegExp) {
-	const rows = records(value);
-	if (!rows) return;
+	if (!Array.isArray(value)) return;
 	const all = new Map<string, Row>();
-	for (const item of rows) {
-		if (typeof item.id !== "string" || !pattern.test(item.id) || all.has(item.id)) return;
-		all.set(item.id, item);
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (!row(item) || typeof item.id !== "string" || !pattern.test(item.id)) continue;
+		if (seen.has(item.id))
+			all.delete(item.id); // neither record is safe to address
+		else all.set(item.id, item);
+		seen.add(item.id);
 	}
-	return all;
+	return { all, incomplete: all.size !== value.length };
 }
 
 /** Only an origin, never userinfo, path, query or key reference. The plugin never connects to this URL. */
@@ -157,9 +160,16 @@ export async function checkStatus(cli: Cli) {
 	const colors = ["red", "green", "blue"] as const;
 	const start = randomInt(colors.length);
 	report.routes = router.assignments.map((r, i) => ({ ...r, color: colors[(i + start) % colors.length]! }));
-	const v = index(vms?.vms, identifier);
-	const b = g.state === "ready" ? index((await read(cli, "sandbox", "list"))?.sandboxes, sandboxName) : undefined;
-	report.inventory = v && b ? "ready" : "unreachable";
+	const desktops = index(vms?.vms, identifier);
+	const boxes = g.state === "ready" ? index((await read(cli, "sandbox", "list"))?.sandboxes, sandboxName) : undefined;
+	const v = desktops?.all;
+	const b = boxes?.all;
+	report.inventory =
+		!desktops && !boxes
+			? "unreachable"
+			: !desktops || !boxes || desktops.incomplete || boxes.incomplete
+				? "incomplete"
+				: "ready";
 	const probes: (() => Promise<void>)[] = [];
 	for (const [vm, record] of v ?? []) {
 		const name =
@@ -169,7 +179,7 @@ export async function checkStatus(cli: Cli) {
 		const item: Report["desktops"][number] = {
 			id: vm,
 			name,
-			link: link(vm, record.linked_sandbox, b, "linked_vm"),
+			link: report.inventory === "ready" ? link(vm, record.linked_sandbox, b, "linked_vm") : "unknown",
 			state: "unknown",
 			computer: "unknown",
 			browser: "unknown",
@@ -199,11 +209,21 @@ export async function checkStatus(cli: Cli) {
 	for (const [sandbox, box] of b ?? []) {
 		const runtime = box.agent_runtime;
 		const vm = report.desktops.find((d) => d.id === box.linked_vm);
-		let binding: Report["sandboxes"][number]["link"] = link(sandbox, box.linked_vm, v, "linked_sandbox");
+		let binding: Report["sandboxes"][number]["link"] =
+			report.inventory === "ready" ? link(sandbox, box.linked_vm, v, "linked_sandbox") : "unknown";
 		if (binding === "mutual" && vm?.link !== "mutual") binding = "mismatch";
 		if (binding === "mismatch" && vm) vm.link = "mismatch";
+		const skipped = box.image_verification_skipped !== undefined && box.image_verification_skipped !== false;
 		const item: Report["sandboxes"][number] = {
 			id: sandbox,
+			image:
+				runtime === "codex"
+					? "operatorImage"
+					: runtime !== "native"
+						? "unknown"
+						: skipped
+							? "imageSkipped"
+							: "imageRecorded",
 			activity: "unknown",
 			link: binding,
 			...(binding === "mutual" && vm ? { vm: vm.id } : {}),
@@ -213,8 +233,7 @@ export async function checkStatus(cli: Cli) {
 					? "mismatch"
 					: box.interface !== "regular" || (runtime !== "native" && runtime !== "codex")
 						? "unsupported"
-						: !id(box.openshell_object_id) ||
-								(box.image_verification_skipped !== undefined && box.image_verification_skipped !== false)
+						: !id(box.openshell_object_id) || (runtime === "native" && skipped)
 							? "unverified"
 							: box.state === "ready"
 								? "ready"

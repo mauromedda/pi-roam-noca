@@ -21,8 +21,8 @@ export function inventory() {
 		image_verification_skipped: false,
 	};
 	const vm = {
-		kind: "local",
 		id: "desk",
+		kind: "local",
 		status: "ready",
 		display_name: "Travel",
 		linked_sandbox: "work",
