@@ -13,18 +13,23 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import novnc, { type Channel } from "@novnc/novnc";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useEffectEvent, useRef, useState } from "react";
 import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
-import { keysyms, MODIFIERS, pause, TYPE_MAX } from "./keys.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { messages } from "./messages.ts";
+import phone from "./phone.module.css";
+import { type InputHandle, ScreenInput } from "./phone.tsx";
+import { PresenceView } from "./presence-view.tsx";
+import { Quality, type Stream } from "./quality.tsx";
 import styles from "./target.module.css";
+import { captured, type Remote } from "./touch.ts";
+import { mayRecover, retryDelays, type View } from "./watch.ts";
 
 // 1.5.0: later releases load with a top-level await, which Pi refuses in a page script.
 const RFB = "default" in novnc ? novnc.default : novnc;
 
 type Held = ThingViewProps<typeof Target, ["profile", "connection"]>["held"];
-type Shown = { url: string; control: boolean };
-type State = "connecting" | "live" | "screenLost" | "screenForbidden" | "screenAuth";
+type State = "connecting" | "recovering" | "reconnect" | "live" | "screenLost" | "screenForbidden" | "screenAuth";
 
 /** `socket` as noVNC takes it. The server's reason for an end goes to `ended`; noVNC only ever sees its own close. */
 function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
@@ -52,29 +57,43 @@ function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
 	};
 	socket.addEventListener("open", () => channel.onopen?.());
 	socket.addEventListener("message", ({ data }) => {
-		if (!closed) channel.onmessage?.({ data });
+		if (!closed && data instanceof ArrayBuffer) channel.onmessage?.({ data });
 	});
 	socket.addEventListener("close", ({ code }) => {
-		if (!closed) ended(code);
+		if (closed) return;
+		ended(code);
+		// With the raw socket already CLOSED noVNC skips channel.close(). Complete its disconnect too.
+		channel.close();
 	});
 	return channel;
 }
-
-/** noVNC tells the VM about a Ctrl pressed on Windows only after 100 ms: let go of the keys after that. */
-const SETTLE_MS = 150;
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const isPaste = (event: KeyboardEvent) =>
-	(event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "v";
 
 /**
  * noVNC holds a drag with a layer over the whole page. One left from a viewer that ended meanwhile, or from this
  * plugin's code before an update, would swallow every click: the drag is ended and the layer goes.
  */
-function dropDrag() {
+function dropDrag(target: HTMLElement) {
+	const owner = captured();
+	if (owner?.isConnected && !target.contains(owner)) return;
 	const layer = document.getElementById("noVNC_mouse_capture_elem");
 	if (!layer) return;
 	if (layer.style.display !== "none") window.dispatchEvent(new MouseEvent("mouseup"));
 	layer.remove();
+}
+
+// Monitor both the retry delay and a replacement connection's handshake, never an established view.
+function untilHidden(area: HTMLElement, cancel: () => void) {
+	const check = () => {
+		if (document.hidden || !area.getClientRects().length) cancel();
+	};
+	const observer = new ResizeObserver(check);
+	observer.observe(area);
+	document.addEventListener("visibilitychange", check);
+	check();
+	return () => {
+		observer.disconnect();
+		document.removeEventListener("visibilitychange", check);
+	};
 }
 
 /** The VM's desktop, live, for people who manage the target. Nothing connects before a press. */
@@ -89,42 +108,56 @@ export function Screen(props: Props) {
 }
 function Viewer({ held, running, embedded = false }: Props) {
 	const { t } = useMessages(messages);
+	const { t: handoff } = useMessages(handoffMessages);
 	const manage = held.can.manage;
 	const action = useAction(held);
-	const [shown, show] = useState<Shown>();
+	const [shown, show] = useState<View>();
+	const [stream, setStream] = useState<Stream>();
 	const [state, setState] = useState<State>("connecting");
 	const frame = useRef<HTMLDivElement>(null);
 	const box = useRef<HTMLDivElement>(null);
-	const viewer = useRef<InstanceType<typeof RFB> | undefined>(undefined);
-	const field = useRef<HTMLTextAreaElement>(null);
-	const typing = useRef(false);
+	const viewer = useRef<Remote | undefined>(undefined);
+	const input = useRef<InputHandle>(null);
+	const [typing, setTyping] = useState(false);
+	const viewport = useRef<HTMLDivElement>(null);
 	/** The height the desktop had on the page while it fills the pane: its place stays, and so does the scroll. */
 	const [large, setLarge] = useState<number>();
-	const [paste, setPaste] = useState<"typing" | "pasteHere" | "pasteLong" | "pasteCheck">();
 	const stage = useRef<HTMLElement>(null);
+	const generation = useRef(0);
 
 	useEffect(() => {
 		const target = box.current;
 		if (!shown || !target) return;
-		dropDrag();
+		dropDrag(target);
 		const socket = new WebSocket(new URL(shown.url, location.href.replace(/^http/, "ws")));
 		let left = false;
+		let connected = false;
+		let stop: (() => void) | undefined;
 		const leave = () => {
 			if (left) return;
 			left = true;
+			stop?.();
 			viewer.current = undefined;
-			dropDrag();
+			dropDrag(target);
 			rfb.disconnect();
 		};
 		const channel = channelOf(socket, (code) => {
+			if (left) return;
 			leave();
+			setStream(undefined);
+			if (mayRecover(shown, connected, code)) {
+				setState(shown.retries < retryDelays.length && !document.hidden ? "recovering" : "reconnect");
+				return;
+			}
 			setState(code === SCREEN_FORBIDDEN ? "screenForbidden" : code === SCREEN_AUTH ? "screenAuth" : "screenLost");
 		});
 		const rfb = new RFB(target, channel, { shared: true });
 		rfb.addEventListener("disconnect", () => {
 			if (left) return; // our own end: said already
 			left = true;
+			stop?.();
 			viewer.current = undefined;
+			setStream(undefined);
 			setState("screenLost");
 		});
 		rfb.viewOnly = !shown.control; // the server enforces it too
@@ -133,37 +166,64 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.background = "transparent";
 		rfb.addEventListener("connect", () => {
 			if (left) return;
-			viewer.current = rfb;
+			stop?.();
+			connected = true;
+			viewer.current = { rfb, channel };
+			setStream({ socket, rfb });
 			setState("live");
 			if (shown.control) rfb.focus({ preventScroll: true });
 		});
 		// noVNC keeps its scale when the frame comes back to the size it connected at (after full screen): set it again.
 		const sized = new ResizeObserver(() => {
-			if (viewer.current === rfb) rfb.scaleViewport = true;
+			if (viewer.current?.rfb === rfb) rfb.scaleViewport = true;
 		});
 		sized.observe(target);
+		if (shown.retries)
+			stop = untilHidden(target, () => {
+				if (connected || left) return;
+				leave();
+				setState("reconnect");
+			});
 		return () => {
+			stop?.();
 			sized.disconnect();
 			leave();
 		};
 	}, [shown]);
 
-	// Cmd+V or Ctrl+V: kept from the VM, whose own clipboard is another one, and given to a field that may receive it.
-	const live = state === "live" && shown?.control === true;
+	// Retain the original watch identity, not its ticket. A late reply cannot reopen a closed or switched view.
+	const renew = useEffectEvent(async (retryOf: string) => {
+		if (!manage) return;
+		const answer = await action.run((ctx) => manage.openScreen({ control: false, retryOf }, ctx));
+		if (answer.kind === "done" && answer.value.watchId === retryOf) return answer.value.url;
+	});
 	useEffect(() => {
-		const at = frame.current;
-		if (!at || !live) return;
-		const down = (event: KeyboardEvent) => {
-			if (!isPaste(event) || event.target === field.current) return;
-			event.stopImmediatePropagation();
-			field.current?.focus({ preventScroll: true });
+		if (!shown || state !== "recovering" || !shown.watchId || !frame.current) return;
+		const { watchId, retries } = shown;
+		const visit = generation.current;
+		let retired = false;
+		const stop = untilHidden(frame.current, () => {
+			retired = true;
+			setState("reconnect");
+		});
+		const timer = setTimeout(async () => {
+			if (retired || visit !== generation.current) return;
+			const url = await renew(watchId);
+			if (retired || visit !== generation.current) return;
+			if (!url) return setState("screenLost");
+			setState("connecting");
+			show({ url, control: false, watchId, retries: retries + 1 });
+		}, retryDelays[retries]);
+		return () => {
+			retired = true;
+			clearTimeout(timer);
+			stop();
 		};
-		at.addEventListener("keydown", down, true);
-		return () => at.removeEventListener("keydown", down, true);
-	}, [live]);
+	}, [shown, state]);
 
+	const live = state === "live" && shown?.control === true;
 	// The keyboard's place follows the stage: to the desktop's frame as it opens, to the first button once it is gone.
-	const ended = shown !== undefined && state !== "connecting" && state !== "live";
+	const ended = shown !== undefined && state !== "connecting" && state !== "recovering" && state !== "live";
 	const framed = manage !== undefined && (action.pending || (shown !== undefined && !ended));
 	const was = useRef(framed);
 	useEffect(() => {
@@ -176,9 +236,9 @@ function Viewer({ held, running, embedded = false }: Props) {
 	// Said too, for those who don't see it: what the stage shows now. Nothing as the view opens.
 	const watching = state === "live" && shown?.control === false;
 	const says = framed
-		? t(live ? "controlling" : watching ? "watching" : "screenOpening")
+		? t(live ? "controlling" : watching ? "watching" : state === "recovering" ? "viewerRetry" : "screenOpening")
 		: ended
-			? t(state)
+			? t(state === "reconnect" ? "screenLost" : state)
 			: undefined;
 	useEffect(() => {
 		if (says && stage.current) announce(says, stage.current);
@@ -186,64 +246,25 @@ function Viewer({ held, running, embedded = false }: Props) {
 
 	if (!manage) return null;
 
-	/** Back to the VM, with the keys held for a paste let go: it saw them pressed, never released. */
-	const back = () => {
-		const rfb = viewer.current;
-		if (!rfb) return;
-		for (const key of MODIFIERS) rfb.sendKey(key, null, false);
-		rfb.focus({ preventScroll: true });
-	};
-	/**
-	 * Types `text` into the VM `rfb` shows: never on its clipboard, which NOCA's model can read. The field keeps the
-	 * keyboard meanwhile, so a Ctrl still held for the shortcut can't turn letters into commands.
-	 */
-	const type = async (rfb: InstanceType<typeof RFB>, text: string) => {
-		if (!text || typing.current || viewer.current !== rfb) return;
-		const keys = keysyms(text);
-		if (keys.length > TYPE_MAX) return setPaste("pasteLong");
-		typing.current = true;
-		setPaste("typing");
-		field.current?.focus({ preventScroll: true });
-		try {
-			await wait(SETTLE_MS);
-			for (const key of MODIFIERS) rfb.sendKey(key, null, false);
-			for (const key of keys) {
-				await wait(pause(key));
-				if (viewer.current !== rfb) return setPaste(undefined); // ended, or another connection now
-				rfb.sendKey(key, null, true);
-				rfb.sendKey(key, null, false);
-				await wait(pause(key));
-			}
-			setPaste(keys.some((key) => pause(key) > 4) ? "pasteCheck" : undefined);
-		} finally {
-			typing.current = false;
-			if (viewer.current === rfb) back();
-		}
-	};
-	const pasteNow = () => {
-		const rfb = viewer.current;
-		if (!rfb) return;
-		// Where a page may not read the clipboard, the person pastes into the field instead.
-		void (navigator.clipboard?.readText?.() ?? Promise.reject()).then(
-			(text) => type(rfb, text),
-			() => {
-				setPaste("pasteHere");
-				field.current?.focus({ preventScroll: true });
-			},
-		);
-	};
 	const open = (control: boolean) =>
 		action.run(async (ctx) => {
-			setLarge(undefined);
-			show(undefined);
-			setPaste(undefined);
-			const { url } = await manage.openScreen({ control }, ctx);
-			if (!url) return;
+			const visit = ++generation.current;
+			// A refused takeover leaves the spectator connected and able to request control.
+			if (!watching) {
+				setLarge(undefined);
+				show(undefined);
+				setStream(undefined);
+			}
+			setTyping(false);
+			const { url, watchId } = await manage.openScreen({ control }, ctx);
+			if (!url || visit !== generation.current) return;
 			setState("connecting"); // the last one may have ended: the frame comes back first
-			show({ url, control });
+			show({ url, control, watchId, retries: 0 });
 		});
 	const close = () => {
+		generation.current++;
 		setLarge(undefined);
+		setStream(undefined);
 		show(undefined);
 	};
 	if (!framed)
@@ -259,7 +280,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 					) : null}
 					<div className={styles.inviteActions}>
 						<Button hierarchy="primary" iconStart={<VisibilityIcon />} onClick={() => open(false)}>
-							{t("view")}
+							{t(state === "reconnect" ? "viewerReconnect" : "view")}
 						</Button>
 						<Button hierarchy="secondary" iconStart={<KeyboardIcon />} onClick={() => open(true)}>
 							{t("takeControl")}
@@ -301,17 +322,18 @@ function Viewer({ held, running, embedded = false }: Props) {
 											density="compact"
 											hierarchy="tertiary"
 											iconStart={shown.control ? <VisibilityIcon /> : <KeyboardIcon />}
+											disabled={action.pending}
 											onClick={() => open(!shown.control)}
 										>
-											{t(shown.control ? "justWatch" : "takeControl")}
+											{shown.control ? handoff("release") : t("takeControl")}
 										</Button>
 									)}
 									{live && (
 										<Button
 											density="compact"
 											hierarchy="tertiary"
-											disabled={paste === "typing"}
-											onClick={pasteNow}
+											disabled={typing}
+											onClick={() => input.current?.paste()}
 										>
 											{t("paste")}
 										</Button>
@@ -333,40 +355,35 @@ function Viewer({ held, running, embedded = false }: Props) {
 							</>
 						)}
 					</div>
-					{live && (
-						<textarea
-							ref={field}
-							className={paste === "pasteHere" ? styles.pasteField : styles.pasteHidden}
-							aria-label={t("pasteHere")}
-							placeholder={t("pasteHere")}
-							autoComplete="off"
-							rows={1}
-							tabIndex={paste === "pasteHere" ? 0 : -1}
-							value=""
-							onChange={() => undefined}
-							// The clipboard held no text: the field got the shortcut and nothing more.
-							onKeyUp={() => {
-								if (paste !== "pasteHere" && !typing.current) back();
-							}}
-							onPaste={(event) => {
-								event.preventDefault();
-								if (viewer.current) void type(viewer.current, event.clipboardData.getData("text/plain"));
-							}}
-						/>
-					)}
-					<output className={styles.pasteNote}>{paste && paste !== "pasteHere" ? t(paste) : null}</output>
-					<div className={styles.viewport}>
-						<div ref={box} className={styles.picture} role="application" aria-label={t("screenLabel")} />
+					{watching && <ErrorLine text={action.error} />}
+					{(watching || live) && stream && <Quality stream={stream} />}
+					<div ref={viewport} className={styles.viewport}>
+						<div className={`${styles.picture} ${phone.surface}`}>
+							<div ref={box} className={phone.box} role="application" aria-label={t("screenLabel")} />
+						</div>
 						{!live && !watching && (
 							<span className={styles.opening}>
 								<WorkingMark working />
 							</span>
 						)}
 					</div>
+					{(live || watching) && (
+						<ScreenInput
+							ref={input}
+							frame={frame}
+							box={box}
+							viewer={viewer}
+							control={live}
+							setTyping={setTyping}
+						/>
+					)}
+					{(live || watching) && stream && (
+						<PresenceView socket={stream.socket} box={box} viewport={viewport} running={running} />
+					)}
 				</div>
 			</div>
 			<div className={styles.captions}>
-				{(live || watching) && <p>{t(live ? "controllingNote" : "watchingNote")}</p>}
+				{(live || watching) && <p>{live ? handoff("lease") : t("watchingNote")}</p>}
 				<p>{t("privacy")}</p>
 			</div>
 		</section>

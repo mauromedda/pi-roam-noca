@@ -5,13 +5,17 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { KindMake } from "@earendil-works/pi-roam/v1/web/kit";
 import { waitFor, within } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
+import { nocaPlugin } from "../plugin.ts";
 import {
+	activeAttempt,
+	assertAliasBlocked,
 	calls,
 	desktopFixture,
 	missingStart,
 	screenDrop,
 	screenEnd,
 	screenFixture,
+	screenInput,
 	screenSeen,
 	taskCalls,
 	taskStatus,
@@ -320,14 +324,15 @@ it(
 );
 
 /** A Native target on this device, its page shown, with a NOCA that answers. */
-async function taskPage(language?: string) {
+async function taskPage(language?: string, screen = false) {
 	const page = await componentPage({ as: "editor", ...(language ? { language } : {}) });
 	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
 	const id = await page.make(Target, {
 		name: "Travel · East",
 		input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: false },
 	});
-	await desktopFixture();
+	if (screen) await screenFixture("s3cret");
+	else await desktopFixture();
 	page.show(id, TargetView);
 	await page.screen.findByRole("button", { name: "Start task" });
 	const state = (wanted: string) => waitFor(() => assert.equal(card()?.dataset.nocaState, wanted), { timeout: 12000 });
@@ -396,6 +401,122 @@ it(
 		assert.match((await taskCalls())[2]!, /^task stop/);
 	},
 );
+
+it("forwards held key and drag releases to VNC before the next controller takes over", async () => {
+	const { page } = await taskPage(undefined, true);
+	const take = async () => {
+		// Role changes can replace the pane. Query the page afresh and use the keyboard so
+		// opening the viewer doesn't leave a pointer over the newly mounted canvas.
+		const trigger = await page.screen.findByRole("button", { name: "Take control" }, { timeout: 9000 });
+		trigger.focus();
+		await page.user.keyboard("{Enter}");
+		await inPane().findByText("Live, in control", {}, { timeout: 9000 });
+		return waitFor(
+			() => {
+				const canvas = document.querySelector<HTMLCanvasElement>('[data-noca-screen="live"] canvas');
+				assert.ok(canvas && canvas.width === 16 && canvas.clientWidth > 0);
+				return canvas;
+			},
+			{ timeout: 9000 },
+		);
+	};
+	try {
+		const first = await take();
+		// Simulate a controller losing its outbound releases. Chrome may blur the canvas
+		// during layout; never let the client's own cleanup stand in for the server's.
+		const lost: number[] = [];
+		const send = WebSocket.prototype.send;
+		try {
+			WebSocket.prototype.send = function (data) {
+				if (
+					data instanceof Uint8Array &&
+					data[1] === 0 &&
+					((data[0] === 4 && data.length === 8) || (data[0] === 5 && data.length === 6)) &&
+					new URL(this.url).pathname.startsWith(`${nocaPlugin.route("screen")}/`)
+				) {
+					lost.push(data[0]);
+					return;
+				}
+				send.call(this, data);
+			};
+			first.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true }));
+			first.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true, cancelable: true }));
+			window.dispatchEvent(new Event("blur"));
+		} finally {
+			WebSocket.prototype.send = send;
+		}
+		assert.deepEqual(lost.sort(), [4, 5]);
+		const down = [
+			[4, 1, 0, 0, 0, 0, 0, 97],
+			[5, 1, 0, 0, 0, 0],
+		];
+		await waitFor(async () => assert.deepEqual(await screenInput(), down), { timeout: 5000 });
+		// Only revocation on the server can release the held input at this point.
+		await page.setRole("viewer");
+		await waitFor(async () => assert.equal((await screenSeen()).open, 0), { timeout: 5000 });
+		await waitFor(() => assert.equal(document.querySelector("[data-noca-screen]"), null), { timeout: 5000 });
+		const released = await screenInput();
+		assert.deepEqual(released.slice(2).sort(), [
+			[4, 0, 0, 0, 0, 0, 0, 97],
+			[5, 0, 0, 0, 0, 0],
+		]);
+		await page.setRole("editor");
+		const next = await take();
+		next.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", bubbles: true }));
+		next.dispatchEvent(new KeyboardEvent("keyup", { key: "b", code: "KeyB", bubbles: true }));
+		await waitFor(
+			async () =>
+				assert.deepEqual(await screenInput(), [...released, [4, 1, 0, 0, 0, 0, 0, 98], [4, 0, 0, 0, 0, 0, 0, 98]]),
+			{ timeout: 5000 },
+		);
+	} finally {
+		page.render(null);
+		await screenEnd();
+	}
+});
+
+it("requires a fresh pause and explicit release before a human resume", { timeout: 45000 }, async () => {
+	const { page, state, begin, press } = await taskPage(undefined, true);
+	try {
+		await begin("Look");
+		await state("running");
+		const task = card()!.dataset.nocaCard!;
+		await activeAttempt(task, "running");
+		await press("Take control");
+		await inPane().findByText(/Pause Native/, {}, { timeout: 8000 });
+		assert.equal((await screenSeen()).open, 0);
+		await press("Pause");
+		await waitFor(async () => assert.equal((await taskCalls()).length, 2));
+		await activeAttempt(task, "paused");
+		await taskStatus("paused");
+		await state("paused");
+		await press("Take control");
+		await inPane().findByText("Live, in control", {}, { timeout: 9000 });
+		const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
+		const alias = await page.make(Target, {
+			input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: false },
+		});
+		await assertAliasBlocked(page.team, alias);
+		await press("Resume");
+		await inPane().findByText(/Someone has control/, {}, { timeout: 8000 });
+		assert.equal((await taskCalls()).length, 2);
+		const release = await inPane().findByRole("button", { name: "Release control" });
+		release.focus();
+		await page.user.keyboard("{Enter}");
+		await inPane().findByText("Live, watching", {}, { timeout: 9000 });
+		assert.equal((await taskCalls()).length, 2);
+		await press("Resume");
+		await state("running");
+		assert.deepEqual((await taskCalls()).slice(1), [
+			`task pause pi-native --task-id ${task}`,
+			`task start pi-native --task-id ${task}`,
+		]);
+		page.render(null);
+		await waitFor(async () => assert.equal((await screenSeen()).open, 0));
+	} finally {
+		await screenEnd();
+	}
+});
 
 it("goes on after a failed page step, says so, and asks nothing of the person", { timeout: 40000 }, async () => {
 	const { state, begin, offered } = await taskPage();

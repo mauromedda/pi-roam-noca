@@ -1,7 +1,11 @@
+import assert from "node:assert/strict";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
-import { caseServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as ctx, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { caseServer, owner } from "@earendil-works/pi-roam/v1/testing";
+import { Target } from "../contract.ts";
 import { Runs } from "../server.ts";
+import { cache } from "./cache.ts";
 import { fakeVnc } from "./vnc.node.ts";
 
 let vnc: Awaited<ReturnType<typeof fakeVnc>> | undefined;
@@ -12,11 +16,48 @@ export async function screenFixture(password: string) {
 export async function screenSeen() {
 	return { types: vnc?.types() ?? [], open: vnc?.open.size ?? 0, typed: vnc?.typed() ?? [] };
 }
+export async function screenInput() {
+	return vnc?.seen.filter(([type]) => type === 4 || type === 5) ?? [];
+}
 export async function screenDrop() {
 	for (const socket of vnc?.open ?? []) socket.destroy();
 }
 export async function screenEnd() {
 	vnc?.close();
+}
+
+/** A second person on the test Pi signs in separately. Never return their grant to the test page. */
+export async function assertAliasBlocked(workspace: WorkspaceId, thing: string) {
+	const server = caseServer();
+	const person = await owner(server, ctx);
+	const { signIn } = await server.host.root(
+		async (c) =>
+			(await c.get(SignIns, {})).issue(
+				{
+					person: person.person,
+					name: person.name,
+					provider: "test",
+					subject: "second",
+					label: "test",
+					kind: "browser",
+				},
+				c,
+			),
+		ctx,
+	);
+	try {
+		await server.host.root(
+			async (c) => {
+				const alias = await c.get(Target.contract, { workspace, thing: thing as never });
+				await assert.rejects(alias.openScreen!({ control: true }, c), /Release desktop control/);
+				await assert.rejects(alias.start!({ query: "Look" }, c), /Release desktop control/);
+			},
+			ctx,
+			{ principal: { ...person, signIn } },
+		);
+	} finally {
+		await server.host.root(async (c) => (await c.get(SignIns, {})).revoke({ person: person.person, signIn }, c), ctx);
+	}
 }
 
 /** What NOCA says of the task from now on: its state, an open question (its ID and text) and its conclusion. */
@@ -47,6 +88,10 @@ export async function taskStatus(
 	await writeFile(`${file}.tmp`, JSON.stringify(answer));
 	await rename(`${file}.tmp`, file);
 }
+export async function activeAttempt(task_id: string, state: string) {
+	await writeFile(`${caseServer().home}/.local/bin/tasks`, JSON.stringify({ tasks: [{ task_id, state }] }));
+}
+
 /** The commands that changed a task, in order. */
 export async function taskCalls() {
 	const log = await readFile(`${caseServer().home}/.local/bin/calls`, "utf8").catch(() => "");
@@ -54,6 +99,7 @@ export async function taskCalls() {
 }
 
 export async function desktopFixture(port = 1, password = "none", windows: boolean | "both" = false) {
+	await cache(caseServer().home);
 	const bin = `${caseServer().home}/.local/bin`;
 	await mkdir(bin, { recursive: true });
 	await taskStatus("running");
@@ -63,13 +109,14 @@ export async function desktopFixture(port = 1, password = "none", windows: boole
 dir=$(dirname "$0")
 printf '%s\\n' "$*" >> "$dir/calls"
 case "$1 $2 $3" in
- 'vm list --output') echo '{"vms":[{"id":"desk-1","display_name":"Travel","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
+ 'vm list --output') if [ -e "$dir/slowView" ]; then sleep 1;fi; echo '{"vms":[{"id":"desk-1","display_name":"Travel","address":"192.0.2.1","created_at":"2026-12-27T18:00:00Z","os":"${windows ? "windows" : "linux-x86_64"}","kind":"${windows ? "byovm" : "multipass"}","status":"ready","linked_sandbox":"pi-native"},{"id":"mac","created_at":"2026-12-27T18:00:00Z","os":"${windows === "both" ? "windows" : "macos-arm64"}","kind":"local","status":"ready","linked_sandbox":"apple"},{"id":"other","created_at":"2026-12-27T18:00:00Z","os":"linux-x86_64","kind":"byovm","status":"ready"}]}';;
  'sandbox list --output') echo '{"sandboxes":[{"id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"},{"id":"apple","interface":"regular","agent_runtime":"codex","state":"ready","linked_vm":"mac"}]}';;
  'sandbox info apple') echo '{"sandbox":{"openshell_object_id":"original","id":"apple","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"mac"}}';;
  'sandbox info pi-native') echo '{"sandbox":{"openshell_object_id":"original","id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"}}';;
  'vm credentials desk-1') printf 'VNC  127.0.0.1:${port}\\nVNC_PASSWORD  ${password}\\n';;
  'vm services status') echo '{"vm":"desk-1","state":"running","services":[{"name":"browser","port":8001,"listening":true,"live":true,"ready":true,"owned":true}]}';;
- 'task pause pi-native') echo 'Running';;
+ 'task list pi-native'|'task list apple') if [ -e "$dir/tasks" ]; then cat "$dir/tasks"; else echo '{"tasks":[]}'; fi;;
+ 'task pause pi-native') if [ -e "$dir/onpause" ]; then mv "$dir/onpause" "$dir/status"; echo Paused; else echo Running;fi;;
  'task stop pi-native') echo 'Stopped';;
  'task respond pi-native')
    sed 's/"status":"pending"/"status":"answered"/g' "$dir/status" > "$dir/reply" && mv "$dir/reply" "$dir/status"
@@ -133,4 +180,33 @@ export async function holdStart(on: boolean) {
 	const path = `${caseServer().home}/.local/bin/starting`;
 	if (on) await writeFile(path, "");
 	else await rm(path);
+}
+
+/** A new sandbox object behind the same names, desktop timestamp, password and address. */
+export async function replaceSandbox() {
+	const cli = `${caseServer().home}/.local/bin/noca`;
+	const original = await readFile(cli, "utf8");
+	await writeFile(cli, original.replaceAll('"openshell_object_id":"original"', '"openshell_object_id":"replacement"'));
+}
+
+export async function delayView() {
+	await writeFile(`${caseServer().home}/.local/bin/slowView`, "");
+}
+
+export async function pauseWithQuestion() {
+	await writeFile(
+		`${caseServer().home}/.local/bin/onpause`,
+		JSON.stringify({
+			state: "paused",
+			task_id: "__ID__",
+			requests: [
+				{
+					id: "q",
+					kind: "input",
+					status: "pending",
+					payload: { question: "[CONFIRM] Continue with the next page?" },
+				},
+			],
+		}),
+	);
 }

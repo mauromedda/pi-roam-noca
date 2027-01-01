@@ -10,8 +10,21 @@ follow a task, answer questions and take over. NOCA decides how to do the task.
 | [0.14 — Collaboration](#014-collaboration) | See who is present and safely pass control between people and NOCA. | One viewer and input path across all entry points |
 | [0.15 — Setup and management](#015-setup-and-management) | Connect an existing installation or prepare a new one, diagnose it and manage the pair. | Verified resource identity and busy checks from 0.14 |
 
-Start with **13.1**. Each checkbox needs a linked PR and test evidence before it is marked complete.
-Read-only setup design can proceed in parallel; changes to infrastructure wait for the control and task checks.
+## Implementation and evidence
+
+[PR #1](https://github.com/mauromedda/pi-roam-noca/pull/1) implements all eleven items as an **unreleased
+candidate**. Its [checks](https://github.com/mauromedda/pi-roam-noca/pull/1/checks) and description track the
+revision and results. The boxes below are **release gates**, not an implementation backlog. Keep them open
+until the corresponding live checks and any remaining acceptance work are recorded.
+
+| Items | Automated coverage with isolated fixtures | Still needs live acceptance |
+| --- | --- | --- |
+| 13.1–13.4 | [Coding pane and chat](noca/test/pane.test.tsx), [recovery](noca/test/recovery.test.tsx), [timing](noca/test/watch.test.ts), [touch and keyboard](noca/test/phone.test.tsx) | Interrupt a real watch during a read-only task. Check physical phone, keyboard and mouse. |
+| 14.1–14.3 | [Relay and leases](noca/test/rfb.test.ts), [handoff](noca/test/desktop.test.tsx), [restart](noca/test/restart.test.ts), [privacy](noca/test/presence.test.ts), [pointers](noca/test/presence.component.test.tsx) | Separate people, sessions and devices on an isolated Ubuntu desktop, including Native pause through explicit resume. |
+| 15.1–15.4 | [Setup](noca/test/setup.component.test.tsx), [diagnostics and synthetic responses](noca/test/setup.test.ts), [permissions and recovery](noca/test/resources.test.ts), [confirmation](noca/test/management.test.tsx) | Consented clean setup, real router/model and resource changes, then a read-only task. |
+
+Use [the operator guide](noca/README.md#guided-setup-and-diagnostics) for the limits of the supported workflows.
+The 0.12.2 live run is baseline evidence only, not a pass for this candidate.
 
 ## Ground rules
 

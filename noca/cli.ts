@@ -11,7 +11,7 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-/** One command on the orchestrator. Only the read-only shortcut uses Python. */
+/** One command on the orchestrator. Python helpers also run there, never in the browser. */
 export type Cli = (args: string[], program?: "python3") => Promise<string>;
 export type Reading = {
 	hadInput: boolean;
@@ -52,6 +52,52 @@ function decode(raw: string) {
 function label(value: unknown) {
 	if (typeof value !== "string" || !identifier.test(value)) throw cliFailure();
 	return value;
+}
+
+// A modest history of long goals exceeds the relay's 1 MiB limit. Keep goals and responses on
+// the orchestrator. Project the entire list or fail; never accept an idle prefix of a truncated list.
+const taskStates = `
+import json, subprocess, sys
+with subprocess.Popen(['./.local/bin/noca', *sys.argv[1:]], stdout=subprocess.PIPE) as proc:
+    try:
+        limit = 32 * 1024 * 1024
+        raw = proc.stdout.read(limit+1)
+        if len(raw) > limit or proc.wait() != 0: sys.exit(1)
+    finally:
+        if proc.poll() is None: proc.kill()
+data = json.loads(raw)
+if not isinstance(data, dict) or set(data) != {'tasks'} or not isinstance(data['tasks'],list): sys.exit(1)
+rows = []
+for t in data['tasks']:
+    row = {'task_id':t['task_id'], 'state':t['state']}
+    if t['state']=='paused' and str(t.get('reason')).strip().lower()=='stopped': row['reason']='stopped'
+    rows.append(row)
+print(json.dumps({'tasks':rows}, separators=(',',':')))
+`;
+
+/** v0.0.2 cmd/task.go:runTaskList and internal/harnesscli:{ActiveTask,normalizeNativeTask}.
+ * No pagination. Never infer idle from a missing array, an unfamiliar state or two active rows. */
+export async function activeTask({ sandbox }: Pick<Profile, "sandbox">, cli: Cli, project = true) {
+	const args = ["task", "list", sandbox];
+	// Non-live legacy starts do not require host Python. They keep the normal output limit.
+	const list = decode(project ? await cli(["-ISB", "-c", taskStates, ...args], "python3") : await cli(args));
+	if (Object.keys(list).length !== 1 || !Array.isArray(list.tasks)) throw cliFailure();
+	const ids = new Set<string>();
+	let active: { task: string; state: string } | undefined;
+	for (const row of list.tasks) {
+		if (!record(row)) throw cliFailure();
+		const task = label(row.task_id);
+		const state = label(row.state);
+		if (ids.has(task)) throw cliFailure();
+		ids.add(task);
+		if (["completed", "stopped", "failed"].includes(state)) continue;
+		// isActiveTaskState excludes the older stopped representation, not an ordinary pause.
+		if (state === "paused" && typeof row.reason === "string" && row.reason.trim().toLowerCase() === "stopped")
+			continue;
+		if (active) throw cliFailure();
+		active = { task, state };
+	}
+	return active;
 }
 
 /** The first planned step that isn't done, with its place: what NOCA works on. */
@@ -167,9 +213,24 @@ function desktop({ os, kind, created_at }: Row): Desktop {
 		return { created, system: "Ubuntu", live: kind === "multipass" };
 	return { created, system: platform === "linux" ? "Linux" : "?", live: false };
 }
+// A Multipass instance can be registered under two VM names. Never grant a second input
+// path through another record for the same address, even when both links look mutual.
+function uniqueDesktop(rows: Map<string, Row>, row: Row) {
+	const address = (r: Row) => (typeof r.address === "string" ? r.address.trim().toLowerCase() : "");
+	const host = address(row);
+	if (row.kind === "multipass" && !host) return false;
+	for (const other of rows.values()) {
+		if (other === row) continue;
+		if (row.linked_sandbox && other.linked_sandbox === row.linked_sandbox) return false;
+		if (host && (row.kind === "multipass" || other.kind === "multipass") && address(other) === host) return false;
+	}
+	return true;
+}
 export async function desktopOf({ vm, sandbox }: Profile, cli: Cli) {
-	const row = (await list(cli, "vm")).get(vm);
+	const rows = await list(cli, "vm");
+	const row = rows.get(vm);
 	if (row?.linked_sandbox !== sandbox || row.status !== "ready") return;
+	if (!uniqueDesktop(rows, row)) return;
 	const info = desktop(row);
 	return info.created && info.system !== "?" ? info : undefined;
 }
@@ -198,6 +259,7 @@ export async function desktops(cli: Cli) {
 		const info = target && desktop(target);
 		let reason: Choice["reason"] = box && sandboxIssue(box);
 		if (!box || !target || target.linked_sandbox !== sandbox || box.linked_vm !== vm) reason ??= "unlinked";
+		else if (!uniqueDesktop(vms, target)) reason ??= "unverified";
 		else if (target.status !== "ready") reason ??= "notReady";
 		else if (!sandboxName.test(sandbox) || !identifier.test(vm) || !info?.created || info.system === "?")
 			reason ??= "unsupported";
@@ -244,7 +306,11 @@ export const replaced = () =>
 export async function identity(profile: Profile, cli: Cli) {
 	const [object, desktop] = await Promise.all([verify(profile, cli), desktopOf(profile, cli)]);
 	if (!desktop) throw replaced();
-	return { desktop, binding: JSON.stringify([object, profile.vm, desktop.created, desktop.system, desktop.live]) };
+	return {
+		object,
+		desktop,
+		binding: JSON.stringify([object, profile.vm, desktop.created, desktop.system, desktop.live]),
+	};
 }
 
 export async function services({ vm }: Profile, cli: Cli): Promise<Report> {

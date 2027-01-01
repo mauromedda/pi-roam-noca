@@ -176,7 +176,7 @@ export const TargetView = nocaPlugin.view("target");
  * `openScreen`: a single-use socket address, or null when NOCA has no live view; `control: false` only watches.
  */
 export const Target = nocaPlugin.thing("target", {
-	version: 14,
+	version: 15,
 	make: { atLeast: editor, for: "people" },
 	input: Selection,
 	state: {
@@ -205,7 +205,10 @@ export const Target = nocaPlugin.thing("target", {
 		/** The same task again, after it ended or got stuck. */
 		again: method(Shown, Report),
 		setAskEveryStep: method(obj({ on: bool() }), obj({})),
-		openScreen: method(obj({ control: bool() }), obj({ url: union([str(), nul()]) })),
+		openScreen: method(
+			obj({ control: bool(), retryOf: opt(str({ min: 64, max: 64 })) }),
+			obj({ url: union([str(), nul()]), watchId: opt(str()) }),
+		),
 		setConnection: method(obj({ address: Address }), obj({})),
 		replaceKey: method(obj({}), obj({})),
 		trustHost: method(obj({ fingerprint: Fingerprint }), obj({})),
@@ -237,6 +240,7 @@ export const SCREEN_FORBIDDEN = 4403;
 export const SCREEN_GONE = 4404;
 export const SCREEN_AUTH = 4401;
 export const SCREEN_UNAVAILABLE = 4503;
+export const SCREEN_TRANSPORT = 4504;
 export const TargetId = str<IdOf<typeof Target>>();
 
 /** What NOCA tells the session whose agent started a task: its end, or a question only a person answers. */

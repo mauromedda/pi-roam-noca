@@ -1,0 +1,51 @@
+.surface {
+	position: relative;
+	touch-action: none;
+	user-select: none;
+}
+.box {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+}
+.surface[data-touch-mode="trackpad"]::after {
+	content: "";
+	position: absolute;
+	left: var(--cursor-x);
+	top: var(--cursor-y);
+	transform: translate(-50%, -50%);
+	inline-size: var(--semantic-dimension-space-gap-medium);
+	block-size: var(--semantic-dimension-space-gap-medium);
+	border-radius: var(--semantic-dimension-radius-full);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-text-primary);
+	outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-background-canvas);
+	pointer-events: none;
+}
+.row,
+.keys {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+}
+.row {
+	flex: none;
+	flex-wrap: wrap;
+}
+.board {
+	flex: none;
+	padding: var(--semantic-dimension-space-padding-x-small);
+}
+.board input {
+	inline-size: 100%;
+	/* Don't let a phone zoom the whole page when it brings up the keyboard. */
+	font-size: max(1rem, 16px);
+}
+.keys {
+	overflow-x: auto;
+}
+.keys button {
+	flex: none;
+}

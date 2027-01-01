@@ -14,7 +14,7 @@ You add one **target** per NOCA desktop. A target names four things: the machine
 | another computer | an SSH host or Radius machine of your Pi | only for the SSH host |
 | another computer, reached only by this target | a machine you can use, then **Enter names by hand** and **Connection and details → SSH connection** | yes, with a key of its own |
 
-**Several NOCAs on one Pi:** use one Pi machine per account running NOCA. For example, choose **This device** for your Mac and an **SSH host** for an Ubuntu server. On a Windows PC, add the Linux system inside WSL2 as a separate Pi machine, not the Windows host. Two machines can both have a sandbox named `work`. Two targets may refer to one sandbox, but NOCA only runs one task there at a time. If it is busy, wait for that task to end. Don't register the same account under several machine names: Pi can't tell that they're the same.
+**Several NOCAs on one Pi:** use one Pi machine per account running NOCA. For example, choose **This device** for your Mac and an **SSH host** for an Ubuntu server. On a Windows PC, add the Linux system inside WSL2 as a separate Pi machine, not the Windows host. Two machines can both have a sandbox named `work`. Two targets may refer to one sandbox, but NOCA only runs one task there at a time. If it is busy, wait for that task to end. Prefer one machine name. The plugin checks the remote account and VM, not the label, when coordinating control. Have `python3` on that machine’s PATH for discovery, setup and the Multipass account and task checks. Non-live targets can still start work via the CLI alone.
 
 The desktop is a separate choice, made in NOCA:
 
@@ -92,6 +92,25 @@ Opening an idle panel starts no task or live view. Opening a session or panel ca
 
 **If the computer changes:** a task stays with the sandbox and desktop it started on, even if a replacement has the same name. Use **Check target** to accept a replacement desktop, then write a new task. Check the original computer first: work may still be running there. Tasks from before 0.12 lack this identity, so you can still stop one but cannot answer it, resume it or start it again.
 
+## Guided setup and diagnostics
+
+In the new-target form, select the Pi machine that runs NOCA. **Find desktops** is still the shortest path to an existing pair: no installation, linking or model call. **Enter names by hand** still works. The setup tools below use that Pi machine's account, not a target's dedicated SSH connection. Discovery checks for an existing gateway manifest and the pinned OpenShell v0.1.4 cache before asking NOCA to list sandboxes: NOCA can otherwise download it during a read. If the check fails, verify installation privately or enter a known pair by hand.
+
+- Open **Guided setup and diagnostics** for the operator steps. Do installation, trust decisions, gateway and credential setup privately using the [skills](#skills-and-commands). Work as the non-root NOCA user. Recheck after each change. Don't run `noca router probe` as a read: it can start services and change policy.
+- Press **Check status** for a dated snapshot and the infrastructure map. It reads NOCA's inventory, routes, tasks and controller health. NOCA may refresh its own metadata. A missing or unverified component is not a pass. The three desktop controllers must each be listening, owned, live and ready. The sandbox runs the agent, not the browser. The desktop runs the apps. A recorded link is not a connectivity test. Verify Codex images separately. For a remote desktop, pin the host key independently in NOCA's trust store first; the setup checks skip service probes without a matching address and port. Unsupported or duplicated IDs can leave the map incomplete. Readings go stale after two minutes.
+- Routing is not proof of inference. Only after reviewing the destination and possible cost, choose the runtime and **Run a test**. A generated solid-colour image, a fixed prompt and a `report_color` tool schema go through the local router. No desktop capture, goal or actual tool execution. Native tests Chat Completions on `noca/planning` and `noca/general`; Codex tests Responses on `noca/general`. A pass is not an end-to-end task. After a lost reply check privately before considering another billable request.
+- Model tests require the managed router on `127.0.0.1:8090`, `lsof`, an account-owned daemon and unchanged configuration since startup. A foreground server, a pending reload, an unverified origin or a failed process check can prevent a test. Use `noca-model` privately instead; don’t change a shared service to clear the warning.
+
+### Manage resources
+
+A signed-in workspace Admin with machine Use can choose **Check resources**. Use the official NOCA 0.0.2 build with an existing managed gateway and verified OpenShell installation. This workflow requires a complete, unambiguous inventory of ready resources, regular sandboxes and desktop display names matching their IDs. Preview a change, check the exact machine, resources and impact, then explicitly confirm. This is separate from making a target.
+
+1. Create a regular Native sandbox or prepare the first Multipass Ubuntu desktop. Allow for image downloads, storage and controller installation. Preparing a VM on Linux runs a credential check that writes a temporary test credential. For existing bases or interactive registration, follow `noca-target` privately. Don't paste passwords into Pi.
+2. Link only an idle, free Native pair. Linking changes policy, delivers credentials, grants access to signed-in accounts and installs a persistent host relay for VM transfers and configured host MCP servers. Unlinking removes the relay and breaks saved targets for that pair. Manage Codex links privately. There's no automatic relink. Close **all** Pi desktop views, allow unused tickets to expire (one minute), and wait for pending launches and other changes. The plugin takes a server-wide lock for the change and checks tasks across the account. You can still stop or pause verified unrelated tasks. Coordinate other Pi servers and outside clients separately.
+3. Reopen **Check resources** to follow a long operation, even after leaving the form. After verification use **Find desktops** again. If the outcome is unknown, inspect the gateway, NOCA inventory, both links and any partial VM or sandbox in a private terminal. Wait for the command to finish. Reconcile before acknowledging inspection; acknowledgement does not run or undo a command. **Never repeat a write because a reply was lost.** The job record lives on this Pi server, not across a server restart. Always inspect externally after an interruption.
+
+Deleting a target doesn't remove infrastructure. Stop work and follow `noca-manage` privately for destruction, gateway or other shared service changes. Do not remove a resource just to clear a warning.
+
 ## From agents
 
 | Who | How |
@@ -123,13 +142,19 @@ By default NOCA works on its own: it opens pages, searches, reads, fills in sear
 
 ## The live desktop
 
-**View desktop** only watches: the server drops all keys and clicks, whatever the page does. **Take control** passes them on; pause a running task first. Only people who may manage the target can open it, and the screen connects only after a press.
+Open the target, use the card in chat, or choose **+ → NOCA Desktop** in a Coding session. The pane has its own target picker. Switching or closing it closes the view, not the task. Only people who may manage the target can open a screen, and the first connection requires a press.
+
+- **View desktop** only watches: the relay drops all keys and clicks. A lost watch may retry after 1, 2 and 4 seconds with fresh checks and one-use tickets, then offers **Reconnect**. Hiding or closing the view cancels pending recovery. A changed binding or denial stops recovery. A dropped controller never reconnects automatically. No typing or task is replayed.
+- **Connection quality** samples incoming bytes/s, decoded framebuffer updates/s and browser-to-Pi round-trip milliseconds, not desktop latency. The sample time and last observed framebuffer update are separate. A dash means unavailable. Measurements run only while expanded.
+- **Take control** requires a verified idle desktop or a confirmed Native pause. Resolve questions separately. Wait for active Codex work to end. Only one controller across targets on this Pi; control expires after 15 minutes. A watcher can **Request control**. The controller must **Release control** or disconnect before a new takeover. Release does not resume a task. Choose **Resume** separately. If disconnected mid-drag or mid-keystroke, verify the input state: Pi sends releases but VNC cannot acknowledge them.
+- **People here** uses Pi names within the same target and workspace. Other contexts show only anonymous usage. **Share pointers** opts in to short-lived cursors. A watcher's cursor is a local overlay, not remote input.
+- In **Touch controls**, choose **Direct touch** or **Trackpad**. Tap to click, use **Right click** for the next tap and **Drag lock** to drag. Use two fingers to scroll or pinch to zoom the local image. **Fit screen** resets the view. **Keyboard** provides text entry and special keys. Refocus before continuing after an interruption; check what arrived before typing more.
 
 - **Full screen** fills the side panel in place of the NOCA page. **Exit full screen** brings the page back as it was. The picture keeps its proportions, so widen the panel to enlarge it.
 - **Paste** with ⌘V, Ctrl+V or the button. The text, at most 10,000 characters, is typed as keys and never enters the desktop's clipboard, which NOCA's model can read. A final line break is removed; others become Enter. Letters, digits, ASCII symbols and Italian accents were tested. Rare characters can go missing, so check them.
 - The path is browser → Pi's authenticated socket → Pi's server → the machine → the desktop's VNC. There is no new port and no tunnel to start. The server reads the VNC password from `noca vm credentials` for each opening, and it never reaches the page. The machine needs `nc`.
 - Each address works once, for one minute. Changing the target’s SSH connection closes its views. While a view is open, Pi checks the machine and desktop again every 15 seconds and closes the view if the check fails. At most four views per target. The clipboard, screen size and power commands don't pass.
-- The page needs HTTPS or localhost. Typing on a phone's own keyboard is not supported yet.
+- The page needs HTTPS or localhost. Test your phone and input method on a disposable desktop before relying on them.
 
 **Signing in to a site** such as Booking.com: use a desktop kept for that, take control while no task is running, check the address and sign in on the site itself, with MFA if it offers it. Never put passwords, codes or tokens into the chat or a task, and don't save them in the browser. Pausing is cooperative: **Pause requested** is not yet **Paused**. The browser can stay signed in after the task, so the model may see what is on the screen and the agent can act with that account. Sign out when you are done. Don't use it for financial accounts.
 
@@ -150,7 +175,11 @@ Optional. Wait for a task to end or stop it before switching accounts. This give
 
 People who can make targets and use the machine can find desktops on it. People who may read a target see its profile; Editors can operate it. Agents list visible targets with `hikma__noca__target__desktops`. Agents with `use` on the target and `work` on the machine have the tools `hikma__noca__target__inspect`, `__status`, `__start` and `__live`; `start` only for a Native target that allows it. Pi checks the machine's rights again at every command. Rights on Pi's other tools, such as the shell, are separate, and the plugin doesn't replace the machine's own policies.
 
-After an error or a timeout (90 seconds per command, at most 1,048,576 characters of output), check the state before trying again: a start can have worked although its answer was lost. The plugin retries reads and delivery of news, and can start a new attempt after a failed step as described above. It never resends an answer or repeats a start just because its confirmation was lost. States, names and confirmations are checked against the NOCA version above. Never switch off signature checks to get past an error.
+Most NOCA commands allow 90 seconds; confirmed creation can run for 30 minutes. Command output is limited to 1,048,576 characters. For live and infrastructure checks the machine reduces up to 32 MiB of task history to IDs and states before that limit applies. A missing, oversized or ambiguous task list cannot prove idle. After an error or timeout, check the state before trying again: a start can have worked although its answer was lost. The plugin retries reads and delivery of news, and can start a new attempt after a failed step as described above. It never resends an answer or repeats a start just because its confirmation was lost. States, names and confirmations are checked against the NOCA version above. Never switch off signature checks to get past an error.
+
+## Back out safely
+
+Close the pane or leave the optional setup sections closed to stop using them. Before changing versions, stop or finish work, close all views and wait for infrastructure commands. Back up Pi state before upgrading. Disable the plugin to remove its surfaces, or restore a compatible plugin and matching Pi backup while stopped. Pi's backup does not restore NOCA or undo remote actions. Verify the actual tasks, questions and resources before reconnecting; never replay an uncertain start, answer or infrastructure change.
 
 ## Develop
 

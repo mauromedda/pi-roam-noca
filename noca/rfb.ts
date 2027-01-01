@@ -28,11 +28,16 @@ const VNC = 2;
 // keyboard: the VM would read them in its own layout, so a person's "@" could arrive as another character.
 const DROPPED_ENCODINGS = new Set([-316, 0xc0a1e5ce | 0, -258]);
 const TEXT_MAX = 1_048_576;
+// RFB has no acknowledgement for key or pointer events. Give the last releases time to leave the pipe.
+export const INPUT_DRAIN_MS = 250;
 
 // Each step is recorded before its answer goes out, so a reply that comes back at once meets the next step.
 export class RfbRelay {
 	readonly #password: string;
-	readonly #control: boolean;
+	readonly #control: () => boolean;
+	readonly #held = new Map<number, Buffer>();
+	#drag?: Buffer;
+	#lastUp = -Infinity;
 	readonly #toVm: Out;
 	readonly #toPage: Out;
 	readonly #end: (why: RelayEnd) => void;
@@ -41,12 +46,32 @@ export class RfbRelay {
 	#vmStep: "version" | "types" | "challenge" | "result" | "open" | "ended" = "version";
 	#pageStep: "waiting" | "version" | "type" | "init" | "open" | "ended" = "waiting";
 
-	constructor(at: { password: string; control: boolean; toVm: Out; toPage: Out; end: (why: RelayEnd) => void }) {
+	constructor(at: { password: string; control: () => boolean; toVm: Out; toPage: Out; end: (why: RelayEnd) => void }) {
 		this.#password = at.password;
 		this.#control = at.control;
 		this.#toVm = at.toVm;
 		this.#toPage = at.toPage;
 		this.#end = at.end;
+	}
+
+	/** Retire input first. Release only keys and buttons we actually forwarded, never queued page data. */
+	release() {
+		this.#pageStep = this.#vmStep = "ended";
+		this.#page = Buffer.alloc(0);
+		// noVNC may have sent its own key/button ups just before closing the socket.
+		const drain = this.#held.size > 0 || !!this.#drag || Date.now() - this.#lastUp < INPUT_DRAIN_MS;
+		this.#lastUp = -Infinity;
+		for (const down of this.#held.values()) {
+			down[1] = 0;
+			this.#toVm(down);
+		}
+		this.#held.clear();
+		if (this.#drag) {
+			this.#drag[1] = 0;
+			this.#toVm(this.#drag);
+			this.#drag = undefined;
+		}
+		return drain;
 	}
 
 	#fail(why: RelayEnd) {
@@ -132,6 +157,11 @@ export class RfbRelay {
 		}
 	}
 
+	/** Both sides have signed in and the page has initialized its shared view. */
+	get connected() {
+		return this.#pageStep === "open";
+	}
+
 	/** The next page message's length; Infinity while its head is incomplete, undefined for one not allowed. */
 	#size(): number | undefined {
 		const at = this.#page;
@@ -180,9 +210,23 @@ export class RfbRelay {
 				head.writeUInt16BE(kept.length, 2);
 				return Buffer.concat([head, ...kept]);
 			}
-			case 4:
+			case 4: {
+				if (!this.#control()) return;
+				const key = message.readUInt32BE(4);
+				if (message[1]) {
+					if (this.#held.size >= 256 && !this.#held.has(key)) {
+						this.#fail("protocol");
+						return;
+					}
+					this.#held.set(key, Buffer.from(message));
+				} else if (this.#held.delete(key)) this.#lastUp = Date.now();
+				return message;
+			}
 			case 5:
-				return this.#control ? message : undefined;
+				if (!this.#control()) return;
+				if (this.#drag && !message[1]) this.#lastUp = Date.now();
+				this.#drag = message[1] ? Buffer.from(message) : undefined;
+				return message;
 			default:
 				// Clipboard, power and screen size: NOCA's tasks rely on the size staying as it is.
 				return undefined;

@@ -1,6 +1,7 @@
 import {
 	allow,
 	Caller,
+	type Ctx,
 	constant,
 	deny,
 	type FacetHost,
@@ -9,13 +10,41 @@ import {
 	type PiRoamPrincipal,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { callerOfPrincipal, givesTo, Things } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, callerOfPrincipal, givesTo, Things } from "@earendil-works/pi-roam/v1/server";
 import { checkMachine, MachineConnections, machineAnswer } from "@earendil-works/pi-roam/v1/server/environments";
+import { Connections } from "./account.ts";
 import { desktopOf, replaced } from "./cli.ts";
-import { Discovery, Profile, Selection, Target } from "./contract.ts";
-import { listed } from "./listed.ts";
+import { Discovery, Profile, Selection, Stored, Target, TargetId } from "./contract.ts";
+import { visibleTargets } from "./listed.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { findAt, runOn } from "./reach.ts";
+
+export const Profiles = nocaPlugin.thingValue(Target, "profiles", {
+	version: 2,
+	schema: Stored,
+	empty: null,
+	migrate: (old) => old as Profile | null,
+});
+// Opening a Target contract can wake a follower and pending news. Passive inventory reads only
+// its saved profile, and never returns a profile backed by the target's private SSH account.
+const Saved = nocaPlugin.local("saved-pair", {
+	version: 1,
+	params: { thing: TargetId },
+	members: { read: method(obj({}), Stored) },
+});
+export async function savedPairs(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
+	const who = ctx.principal;
+	if (who?.kind !== "person") return [];
+	const things = await ctx.get(Things, {});
+	return Promise.all(
+		(await visibleTargets(workspace, ctx)).map(async ({ target, name }) => {
+			const held = await ctx.get(Saved, { thing: target });
+			const profile = await held.read({}, ctx);
+			const answer = await things.answerOf({ workspace, thing: target, callerKey: callerKey(who) }, ctx);
+			return { name, profile: answer?.ticks.includes("read") ? profile : null };
+		}),
+	);
+}
 
 /** The make hook runs on the server. Re-read a pick as the maker; manual targets can be offline. */
 export const Prepare = nocaPlugin.local("prepare", {
@@ -26,6 +55,11 @@ export const Prepare = nocaPlugin.local("prepare", {
 
 /** A make form only. Holding it does not connect to a machine. Each command checks Use again. */
 export function serveDiscovery(host: FacetHost<PiRoamPrincipal>) {
+	host.serve(Saved, ({ thing }, self) => {
+		const profile = Profiles.at(self, thing);
+		const connection = Connections.at(self, thing);
+		return { read: async () => (connection.value.value ? null : profile.value.value) };
+	});
 	host.serve(Prepare, (_params, self) => {
 		const machines = self.registry(MachineConnections);
 		const things = self.get(Things, {});
@@ -56,9 +90,8 @@ export function serveDiscovery(host: FacetHost<PiRoamPrincipal>) {
 					const found = await findAt(tools, { workspace, caller, profile: { machine } }, ctx);
 					if (found.install) return found;
 					const added = new Set<string>();
-					for (const { held } of await listed(workspace, ctx)) {
-						const p = held.profile?.value;
-						if (p?.machine === machine && held.connection?.value === null) added.add(p.sandbox);
+					for (const { profile: p } of await savedPairs(workspace, ctx)) {
+						if (p?.machine === machine) added.add(p.sandbox);
 					}
 					for (const row of found.rows) if (added.has(row.sandbox)) row.reason = "added";
 					return found;

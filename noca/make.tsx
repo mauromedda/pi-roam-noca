@@ -22,6 +22,9 @@ import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { useMemo, useState } from "react";
 import { type Choice, Discovery, identifier, type Selection, sandboxName, Target } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { ResourcePanel } from "./resources.tsx";
+import { SetupGuide } from "./setup-guide.tsx";
+import { setupMessages } from "./setup-messages.ts";
 
 const INSTALL = "https://github.com/NVIDIA/NOCA/blob/v0.0.2/hosted_docs/docs/quickstart/installation.mdx";
 
@@ -31,13 +34,13 @@ export function NewTarget(props: MakeProps<Selection>) {
 	const machines = useMachines(props.workspace);
 	const [selected, pick] = useState<MachineId | undefined>(props.prefill?.machine);
 	const [adding, setAdding] = useState(false);
-	const options =
-		machines.kind === "ready"
-			? machines.rows.filter((m) => m.access === "use").map((m) => ({ value: m.machine, label: m.name }))
-			: [];
-	const machine =
-		options.find((m) => m.value === selected)?.value ??
-		(!selected && options.length === 1 ? options[0]?.value : undefined);
+	const usable = machines.kind === "ready" ? machines.rows.filter((m) => m.access === "use") : [];
+	const options = usable.map((m) => ({
+		value: m.machine,
+		label: usable.some((other) => m !== other && m.name === other.name) ? `${m.name} · ${m.machine}` : m.name,
+	}));
+	const picked = selected ? options.find((m) => m.value === selected) : options.length === 1 ? options[0] : undefined;
+	const machine = picked?.value;
 	return (
 		<>
 			{machines.kind === "failed" ? (
@@ -58,20 +61,32 @@ export function NewTarget(props: MakeProps<Selection>) {
 					/>
 				</RowList>
 			)}
-			<PickDesktop key={machine} {...props} machine={machine} setAdding={setAdding} />
+			<PickDesktop
+				key={`${props.workspace}:${machine}`}
+				{...props}
+				machine={machine}
+				machineName={picked?.label ?? ""}
+				setAdding={setAdding}
+			/>
 		</>
 	);
 }
 
 function PickDesktop({
 	machine,
+	machineName,
 	workspace,
 	blocked,
 	prefill,
 	onState,
 	setAdding,
-}: MakeProps<Selection> & { machine: MachineId | undefined; setAdding: (adding: boolean) => void }) {
+}: MakeProps<Selection> & {
+	machine: MachineId | undefined;
+	machineName: string;
+	setAdding: (adding: boolean) => void;
+}) {
 	const { t } = useMessages(messages);
+	const { t: setup } = useMessages(setupMessages);
 	const draft = prefill?.machine === machine ? prefill : undefined;
 	const [manual, setManual] = useState(!!(draft?.vm || draft?.sandbox));
 	const [sandbox, setSandbox] = useState(draft?.sandbox ?? "");
@@ -143,6 +158,7 @@ function PickDesktop({
 	const runtime = manual ? (codex ? "codex" : "native") : choice?.runtime;
 	return (
 		<>
+			<RowNote>{setup("existing")}</RowNote>
 			<RowList>
 				<ActionRow label={t(action.pending ? "loading" : "find")} disabled={!held || busy} onChoose={find} />
 				{held &&
@@ -218,6 +234,8 @@ function PickDesktop({
 			{choice?.runtime === "codex" && <RowNote>{t("codex")}</RowNote>}
 			{choice?.desktop?.live === false && <RowNote>{t("noView")}</RowNote>}
 			<RowNote>{t("help")}</RowNote>
+			<SetupGuide workspace={workspace} machine={machine} name={machineName} blocked={busy} />
+			<ResourcePanel workspace={workspace} machine={machine} where={machineName} blocked={busy} />
 		</>
 	);
 }

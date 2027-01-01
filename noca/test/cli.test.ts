@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
+	activeTask,
 	desktopOf,
 	desktops,
 	pause,
@@ -25,6 +26,7 @@ import {
 import { sandboxName } from "../contract.ts";
 import { Follower } from "../follower.ts";
 import { goalOf, goesOn, type KeptRun, RETRIES } from "../goal.ts";
+import { accountId, controlAttempt } from "../handoff.ts";
 import { newsId, withNews } from "../news.ts";
 
 const profile = {
@@ -54,6 +56,100 @@ const answering = (answer: string) => {
 	return { calls, cli };
 };
 const started = `Started harness task ${task} in sandbox ${profile.sandbox}\n`;
+
+it("accepts only a complete task inventory, and recognizes a stopped legacy pause", async () => {
+	const row = { task_id: task, state: "paused" };
+	const inventory = (list: unknown) => activeTask(profile, async () => JSON.stringify(list));
+	for (const list of [
+		{},
+		{ tasks: {} },
+		{ tasks: [], next: "more" },
+		{ tasks: [null] },
+		{ tasks: [{}] },
+		{ tasks: [row, row] },
+		{ tasks: [row, { ...row, task_id: "other" }] },
+	])
+		await assert.rejects(inventory(list));
+	await assert.rejects(activeTask(profile, async () => "noise"));
+	await assert.rejects(accountId(async () => "unknown"));
+	const terminal = ["completed", "stopped", "failed"].map((state) => ({ task_id: state, state }));
+	const found = answering(JSON.stringify({ tasks: [...terminal, { ...row, reason: "stopped" }] }));
+	assert.equal(await activeTask(profile, found.cli), undefined);
+	assert.deepEqual(found.calls[0]?.slice(3), ["task", "list", profile.sandbox]);
+	assert.equal(await activeTask(profile, found.cli, false), undefined);
+	assert.deepEqual(found.calls[1], ["task", "list", profile.sandbox]);
+	assert.deepEqual(await inventory({ tasks: [...terminal, row] }), { task, state: "paused" });
+});
+
+it("projects every row, not goals or a prefix, when history exceeds the relay limit", async (t) => {
+	const cwd = await mkdtemp(join(tmpdir(), "noca-list-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	await mkdir(join(cwd, ".local/bin"), { recursive: true });
+	await writeFile(
+		join(cwd, ".local/bin/noca"),
+		`#!/bin/sh
+[ "$*" = "task list pi-native" ] && cat history
+`,
+		{ mode: 0o700 },
+	);
+	const cli = async (args: string[]) => {
+		const { stdout } = await promisify(execFile)("python3", args, { cwd });
+		assert.doesNotMatch(stdout, /PRIVATE/);
+		return stdout;
+	};
+	const history = Array.from({ length: 300 }, (_, i) => ({
+		task_id: `old-${i}`,
+		state: "completed",
+		query: "PRIVATE".repeat(800),
+	}));
+	const read = async (tail: unknown[], extra = {}) => {
+		await writeFile(join(cwd, "history"), JSON.stringify({ tasks: [...history, ...tail], ...extra }));
+		return activeTask(profile, cli);
+	};
+	assert.equal(await read([]), undefined);
+	assert.deepEqual(await read([{ task_id: task, state: "running" }]), { task, state: "running" });
+	await assert.rejects(read([null]));
+	await assert.rejects(read([], { next: "more" }));
+});
+
+it("reserves control only for verified idle or a fresh matching Native pause without a question", async () => {
+	const paused = { state: "paused", task, question: null };
+	const list = (state: string) => JSON.stringify({ tasks: state ? [{ task_id: task, state }] : [] });
+	const idle = async () => list("");
+	assert.equal(await controlAttempt(codex, idle), null);
+	await assert.rejects(controlAttempt(profile, idle, paused));
+	for (const state of [
+		"waiting",
+		"awaiting_feedback",
+		"interrupted",
+		"unknown",
+		"pause_requested",
+		"running",
+		"paused",
+	]) {
+		await assert.rejects(controlAttempt(codex, async () => list(state)));
+		if (state !== "paused") await assert.rejects(controlAttempt(profile, async () => list(state)));
+	}
+	const fresh =
+		(state: string, requests: object[] = []) =>
+		async (args: string[]) => {
+			if (args[0] === "-ISB") return list("paused");
+			if (args[1] !== "status") throw new Error("no fast reader");
+			assert.deepEqual(args, ["task", "status", profile.sandbox, "--task-id", task]);
+			return JSON.stringify({ task_id: task, state, requests });
+		};
+	assert.equal(await controlAttempt(profile, fresh("paused"), paused), task);
+	await assert.rejects(controlAttempt(profile, fresh("paused"), { ...paused, task: "stale" }));
+	await assert.rejects(controlAttempt(profile, fresh("paused"), { ...paused, state: "unconfirmed" }));
+	await assert.rejects(controlAttempt(profile, fresh("running"), paused));
+	await assert.rejects(
+		controlAttempt(
+			profile,
+			fresh("paused", [{ id: "q", status: "pending", kind: "input", payload: { question: "Now?" } }]),
+			paused,
+		),
+	);
+});
 
 it("refuses an unlinked, different, unsigned or other runtime's sandbox", async () => {
 	assert.equal(await verify(profile, async () => info), "original");
@@ -617,9 +713,9 @@ it("lists only desktop labels and eligibility, never credentials, host addresses
 	};
 	const vms = [
 		vm,
-		{ ...vm, id: "mac", os: "macos-arm64", kind: "local", linked_sandbox: "lite" },
-		{ ...vm, id: "pc", os: "windows", kind: "byovm", linked_sandbox: "work" },
-		{ ...vm, id: "detached", linked_sandbox: "" },
+		{ ...vm, address: "other-mac", id: "mac", os: "macos-arm64", kind: "local", linked_sandbox: "lite" },
+		{ ...vm, address: "other-pc", id: "pc", os: "windows", kind: "byovm", linked_sandbox: "work" },
+		{ ...vm, address: "other-vm", id: "detached", linked_sandbox: "" },
 	];
 	const sandboxes = [
 		{ ...sandbox, last_error: "private" },
@@ -652,6 +748,13 @@ it("lists only desktop labels and eligibility, never credentials, host addresses
 	);
 	assert.equal((await desktopOf({ ...profile, vm: "pc", sandbox: "work" }, cli))?.live, false);
 	assert.equal(await desktopOf({ ...profile, sandbox: "mismatch" }, cli), undefined);
+	assert.equal(
+		await desktopOf(profile, async () => JSON.stringify({ vms: [vm, { ...vm, id: "ambiguous" }] })),
+		undefined,
+	);
+	const alias = { ...vm, id: "second-name", linked_sandbox: "different", address: "PRIVATE" };
+	assert.equal(await desktopOf(profile, async () => JSON.stringify({ vms: [vm, alias] })), undefined);
+	assert.equal((await desktops(async () => JSON.stringify({ vms: [vm, alias], sandboxes })))[0]?.reason, "unverified");
 	for (const [desk, box, issue] of [
 		[{ status: "unreachable" }, {}, "notReady"],
 		[{}, { state: "starting" }, "notReady"],
