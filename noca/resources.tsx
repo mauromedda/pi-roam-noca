@@ -43,12 +43,13 @@ function Management({ workspace, machine, blocked }: Props) {
 	const [box, select] = useState("");
 	const [vm, choose] = useState("");
 	const [lost, uncertain] = useState(false);
+	if (access.kind === "failed") return <ErrorLine text={t("unavailable")} />;
 	if (!held) return access.kind === "loading" ? null : <RowNote>{t("admin")}</RowNote>;
 	const api = held.plain;
 	const busy = blocked || action.pending;
 	const { inventory, stamp, job } = reading ?? {};
 	const canReview = stamp && inventory && !review && job?.state !== "unknown";
-	const boxes = inventory?.sandboxes.filter((s) => !!s.vm === (kind === "unlink")) ?? [];
+	const boxes = inventory?.sandboxes.filter((s) => s.runtime === "native" && !!s.vm === (kind === "unlink")) ?? [];
 	const desktops = inventory?.desktops.filter((v) => !v.sandbox) ?? [];
 	const selected = boxes.find((s) => s.id === box);
 	const desktop = kind === "unlink" ? selected?.vm : desktops.find((v) => v.id === vm)?.id;
@@ -191,6 +192,7 @@ function Management({ workspace, machine, blocked }: Props) {
 						{kind === "unlink" && desktop && <ValueRow label={t("vm")} value={desktop} />}
 						<ActionRow label={t("preview")} onChoose={preview} disabled={busy || !next} />
 					</RowList>
+					{inventory.sandboxes.some((s) => s.runtime === "codex") && <RowNote>{t("localImage")}</RowNote>}
 					{kind === "prepare" && <RowNote>{t("prepareNote")}</RowNote>}
 					<details>
 						<summary>{t("register")}</summary>

@@ -9,7 +9,11 @@ import { Target } from "../contract.ts";
 import { begin, calls, end } from "./management.node.ts";
 
 it("management requires an inventory and explicit confirmation; Escape preserves the reviewed operation", async () => {
-	const page = await componentPage({ as: "admin", colorScheme: "dark" });
+	const page = await componentPage({
+		as: "admin",
+		colorScheme: "dark",
+		expectErrors: "Pi 1.12.0 lacks the built-in Italian notGiven string; check exact fallback below",
+	});
 	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing as MachineId;
 	await begin(machine);
 	try {
@@ -23,6 +27,12 @@ it("management requires an inventory and explicit confirmation; Escape preserves
 		await page.user.click(read);
 		const input = await page.screen.findByPlaceholderText("lab-native");
 		await page.user.type(input, "lab");
+		page.setLanguage("it");
+		await button("Anteprima modifica");
+		page.setLanguage("de");
+		await button("Änderung prüfen");
+		assert.equal((input as HTMLInputElement).value, "lab");
+		page.setLanguage("en");
 		await page.setViewport({ width: 390, height: 844, phone: true });
 		await page.user.click(await button("Preview change"));
 		const confirm = await button("Confirm change");
@@ -56,6 +66,11 @@ it("management requires an inventory and explicit confirmation; Escape preserves
 		await page.setRole("editor");
 		await page.screen.findByText(/Infrastructure changes require a workspace Admin/);
 		assert.ok(page.screen.queryByRole("button", { name: "Check resources" }) === null);
+		for (const error of page.errors)
+			assert.equal(
+				JSON.stringify(error),
+				JSON.stringify({ kind: "fallback", namespace: "pi.things", locale: "it", key: "notGiven" }),
+			);
 	} finally {
 		await end();
 	}

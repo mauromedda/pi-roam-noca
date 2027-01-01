@@ -59,6 +59,7 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 		base: false,
 		account: "a".repeat(64),
 		task: "",
+		whenListing: undefined as (() => void | Promise<void>) | undefined,
 		lose: false,
 		hold: undefined as Promise<void> | undefined,
 		calls: [] as string[],
@@ -91,6 +92,7 @@ export async function resourceMachine(server: TestServer, machine: MachineId) {
 				return { vm: command.split(" ")[3], state: "running", services };
 			case "task list work":
 			case "task list lab":
+				await state.whenListing?.();
 				return { tasks: state.task ? [{ task_id: "PRIVATE", query: "PRIVATE", state: state.task }] : [] };
 			case "multipass list --format json":
 				return { list: state.base ? [{ name: "noca-vm-base" }] : [] };

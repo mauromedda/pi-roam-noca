@@ -33,7 +33,7 @@ import { type Action, type Job, type Reading, Resources } from "./resource-contr
 type Scope = { machine: MachineId; workspace: WorkspaceId };
 type Context = Ctx<PiRoamPrincipal>;
 type Guard = <T>(machine: string, operation: () => Promise<T>) => Promise<T>;
-type RecordOfJob = { status: Job; unsafe?: string };
+type RecordOfJob = { status: Job; uncertain?: Snapshot };
 type Review = {
 	stamp: string;
 	expires: number;
@@ -102,6 +102,56 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 			(stop) => stop(),
 		);
 	});
+
+	// The original RPC waits for dispatch. A server-owned root then holds both the command and its
+	// verification under the same guard, even if the initiating form or its connection disappears.
+	async function start(server: ServerRuntime["host"], scope: Scope, ctx: Context, review: Review) {
+		const { action, account } = review;
+		if (!action) throw cliFailure();
+		const principal = person(ctx);
+		const job: RecordOfJob = { status: { action, started: Date.now(), state: "running" } };
+		jobs.set(account, job);
+		const dispatched = Promise.withResolvers<void>();
+		let sent = false;
+		const run = async (root: Context) => {
+			const connections = await server.registry(MachineConnections, root);
+			const cmd = await commands(
+				root,
+				scope,
+				() => connections.value,
+				() => {
+					ctx.abortSignal?.throwIfAborted();
+					root.abortSignal?.throwIfAborted();
+					if (sent || Date.now() >= review.expires) throw cliFailure();
+					sent = true;
+					dispatched.resolve();
+				},
+			);
+			await guard(scope.machine, async () => {
+				const at = await recheck(review, cmd, checks);
+				await idle(at, cmd.cli, checks, review.expires);
+				// Task lists can be slow. The original host, identities and links must still match.
+				await recheck(review, cmd, checks);
+				const args = await plan(at, action, cmd);
+				try {
+					const ack = receipt(at, action, await cmd.write(args));
+					await verified(at, await resources(cmd.cli, checks), action, ack, cmd.cli);
+					job.status = { ...job.status, state: "verified", created: ack.created };
+				} catch {
+					if (!sent) throw cliFailure();
+					job.status = { ...job.status, state: "unknown" };
+					job.uncertain = at;
+					if ("vm" in action) checks.setUnsafe(at.byBox.get(action.sandbox)!.object, true);
+				}
+			});
+		};
+		const work = server.root(run, life.context, { principal }).catch(() => {
+			if (!sent) job.status = { ...job.status, state: "blocked" };
+		});
+		await Promise.race([dispatched.promise, work]);
+		return job.status;
+	}
+
 	host.serve(
 		Resources,
 		(scope, _principal, _admitted, self) => {
@@ -148,76 +198,40 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, guard: Guard, c
 					const cmd = await connect(ctx);
 					const at = await recheck(review, cmd, checks);
 					await plan(at, action, cmd);
-					await idle(at, cmd.cli, checks);
+					await idle(at, cmd.cli, checks, review.expires);
 					held = { ...review, stamp: nonce(), action, expires: Date.now() + 120_000 };
 					return { stamp: held.stamp, action };
 				},
-				confirm: async ({ stamp }, ctx) => {
-					const review = take(stamp, ctx);
-					const { action, account } = review;
-					if (!action) throw cliFailure();
-					const principal = person(ctx);
-					const server = runtime.value.host;
-					const job: RecordOfJob = { status: { action, started: Date.now(), state: "running" } };
-					jobs.set(account, job);
-					// Wait for dispatch, not completion. Closing the page during preflight cannot authorize a later write.
-					const dispatched = Promise.withResolvers<void>();
-					let sent = false;
-					const work = server
-						.root(
-							async (root) => {
-								const connections = await server.registry(MachineConnections, root);
-								await guard(scope.machine, async () => {
-									const cmd = await commands(
-										root,
-										scope,
-										() => connections.value,
-										() => {
-											ctx.abortSignal?.throwIfAborted();
-											root.abortSignal?.throwIfAborted();
-											if (sent || Date.now() >= review.expires) throw cliFailure();
-											sent = true;
-											dispatched.resolve();
-										},
-									);
-									const at = await recheck(review, cmd, checks);
-									const args = await plan(at, action, cmd);
-									await idle(at, cmd.cli, checks);
-									const object = "vm" in action ? at.byBox.get(action.sandbox)?.object : undefined;
-									try {
-										const ack = receipt(at, action, await cmd.write(args));
-										await verified(at, await resources(cmd.cli, checks), action, ack, cmd.cli);
-										job.status = { ...job.status, state: "verified", created: ack.created };
-									} catch {
-										job.status = { ...job.status, state: sent ? "unknown" : "blocked" };
-										if (sent && object) {
-											job.unsafe = object;
-											checks.setUnsafe(object, true);
-										}
-									}
-								});
-							},
-							life.context,
-							{ principal },
-						)
-						.catch(() => {
-							if (!sent) job.status = { ...job.status, state: "blocked" };
-						});
-					await Promise.race([dispatched.promise, work]);
-					return job.status;
-				},
+				confirm: ({ stamp }, ctx) => start(runtime.value.host, scope, ctx, take(stamp, ctx)),
 				inspected: async ({ stamp }, ctx) => {
 					const review = take(stamp, ctx);
 					const job = review.previous;
-					if (review.action || job?.status.state !== "unknown") throw cliFailure();
+					const before = job?.uncertain;
+					if (review.action || job?.status.state !== "unknown" || !before) throw cliFailure();
 					return guard(scope.machine, async () => {
 						const cmd = await connect(ctx);
 						const at = await recheck(review, cmd, checks);
-						await idle(at, cmd.cli, checks);
-						if (job.status.state !== "unknown" || jobs.get(review.account) !== job) throw cliFailure();
-						if (job.unsafe) checks.setUnsafe(job.unsafe, false);
-						job.status = { ...job.status, state: "inspected" };
-						return job.status;
+						await idle(at, cmd.cli, checks, review.expires);
+						await recheck(review, cmd, checks);
+						if (
+							jobs.get(review.account) !== job ||
+							before.gateway !== at.gateway ||
+							before.endpoint !== at.endpoint
+						)
+							throw cliFailure();
+						const { action } = job.status;
+						if ("vm" in action) {
+							const object = before.byBox.get(action.sandbox)!.object;
+							if (
+								object !== at.byBox.get(action.sandbox)?.object ||
+								before.byVM.get(action.vm)?.identity !== at.byVM.get(action.vm)?.identity
+							)
+								throw cliFailure();
+							checks.setUnsafe(object, false);
+						}
+						const status: Job = { ...job.status, state: "inspected" };
+						jobs.set(review.account, { status });
+						return status;
 					});
 				},
 			};
