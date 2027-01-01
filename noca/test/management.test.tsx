@@ -75,3 +75,39 @@ it("management requires an inventory and explicit confirmation; Escape preserves
 		await end();
 	}
 });
+
+it(
+	"discloses credentials, policy and the persistent host relay before a link can be confirmed",
+	{ timeout: 20000 },
+	async () => {
+		const page = await componentPage({ as: "admin" });
+		const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing as MachineId;
+		await begin(machine);
+		try {
+			page.render(<KindMake kind={Target.name} workspace={page.team} blocked={false} onState={() => {}} />);
+			const press = async (name: string | RegExp) =>
+				page.user.click(await page.screen.findByRole("button", { name }));
+			const pick = async (name: RegExp, option: string) => {
+				await page.user.click(await page.screen.findByRole("combobox", { name }, { timeout: 3000 }));
+				await page.user.click(await page.screen.findByRole("option", { name: option }, { timeout: 3000 }));
+			};
+			await press("Check resources");
+			await pick(/^Infrastructure change/, "Link a free pair");
+			await pick(/^Sandbox/, "work");
+			await pick(/^Desktop/, "desk");
+			await press("Preview change");
+			await press("Confirm change");
+			await waitFor(() => assert.ok(document.querySelector("[data-things-confirm-go]")));
+			assert.equal(
+				page.screen.getAllByText(
+					/policy, delivers credentials and installs a persistent host relay for VM transfers and configured host MCP servers/,
+				).length,
+				2,
+			);
+			await page.user.keyboard("{Escape}");
+			assert.deepEqual((await calls()).changes, []);
+		} finally {
+			await end();
+		}
+	},
+);

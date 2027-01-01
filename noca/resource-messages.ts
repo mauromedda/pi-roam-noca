@@ -90,7 +90,7 @@ export const resourceMessages = nocaPlugin.messages(
 			unknown:
 				"Esito incerto. Non riprovare. Verifica le risorse e controlla in privato NOCA e Multipass per modifiche o operazioni incomplete.",
 			inspect: "Registra verifica privata",
-			ack: "Ho verificato la macchina originale, la fine del comando e la coerenza di gateway, credenziali, regole ed eventuali risorse parziali. Su Linux il controllo scrive una credenziale di prova temporanea. Consentire nuove attività senza reinviare il comando?",
+			ack: "Ho verificato la macchina originale, la fine del comando e la coerenza di gateway, credenziali, regole ed eventuali risorse parziali. Consentire nuove attività senza reinviare il comando?",
 			inspected: "Verifica registrata. Nessun comando reinviato. Verifica le risorse prima di altre modifiche.",
 		},
 		de: {

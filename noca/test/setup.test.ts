@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
@@ -63,6 +66,35 @@ it("preserves supported rows beside a BYOVM name with spaces and never claims ve
 	answers.set("vm list", { vms: [] });
 	answers.set("sandbox list", { sandboxes: [] });
 	assert.equal((await checkStatus(cli)).report.inventory, "ready");
+});
+
+it("skips remote service probes without a pre-existing NOCA host pin for that address and port", async (t) => {
+	const cwd = await mkdtemp(join(tmpdir(), "noca-services-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	const root = join(cwd, ".noca");
+	await mkdir(root);
+	const { cli, calls, answers, vm } = inventory();
+	const target = { ...vm, kind: "byovm", address: "example.invalid", port: 2222 };
+	answers.set("vm list", { vms: [target] });
+	const check = async (address: string) => {
+		await writeFile(join(root, "known_hosts"), `${address} ssh-ed25519 placeholder\n`);
+		return (
+			await checkStatus(async (args, program) =>
+				program && args.length === 4
+					? execFileSync(program, args, {
+							cwd,
+							encoding: "utf8",
+							env: { ...process.env, NOCA_CREDENTIAL_ROOT: "" },
+						})
+					: cli(args, program),
+			)
+		).report.desktops[0]?.state;
+	};
+	assert.equal(await check("example.invalid"), "unverified");
+	assert.equal(await check("[other.invalid]:2222"), "unverified");
+	assert.ok(!calls.some((line) => line.startsWith("vm services")));
+	assert.equal(await check("[example.invalid]:2222"), "ready");
+	assert.equal(calls.filter((line) => line.startsWith("vm services")).length, 1);
 });
 
 it("does not run gateway or sandbox commands when the OpenShell cache is missing; a bad CLI stops discovery", async () => {

@@ -84,6 +84,22 @@ it("ignores a late ticket when closed during a retry", { timeout: 25000 }, () =>
 	}),
 );
 
+it("retires an in-flight recovery handshake on visibility loss and never silently reopens it", { timeout: 20000 }, () =>
+	watch(async (page, opened) => {
+		await delayView(); // delay both the fresh ticket and the socket's independent recheck
+		await screenDrop();
+		await state("recovering");
+		await state("connecting");
+		const area = document.querySelector<HTMLElement>('[data-noca-screen="connecting"]')!;
+		area.style.display = "none";
+		await page.screen.findByRole("button", { name: "Reconnect" });
+		await new Promise((r) => setTimeout(r, 2300));
+		assert.equal(opened(), 2);
+		assert.equal((await screenSeen()).open, 0);
+		assert.deepEqual(await taskCalls(), []);
+	}),
+);
+
 it("exhausts three automatic retries and waits for a new press", { timeout: 35000 }, () =>
 	watch(async (page, opened) => {
 		for (let i = 1; i <= 3; i++) {

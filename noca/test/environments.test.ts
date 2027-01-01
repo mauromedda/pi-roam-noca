@@ -88,6 +88,9 @@ esac\n`,
 	await writeFile(`${slow}/.noca/openshell/gateway/manifest.yaml`, "");
 	await assert.rejects(find(remote));
 	assert.equal(existsSync(`${slow}/calls`), false);
+	await cache(slow, "0.1.3");
+	await assert.rejects(find(remote));
+	assert.equal(existsSync(`${slow}/calls`), false);
 	await cache(slow);
 	await cache(server.home);
 	assert.equal((await find(remote)).rows[0]?.desktop?.system, "macOS");
