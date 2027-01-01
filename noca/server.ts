@@ -286,7 +286,8 @@ export default defineFacet((host) => {
 			/** Only mutations and recording a changed snapshot run on the target's line. */
 			const save = async (run: KeptRun, ctx: Ctx) => {
 				await kept.update(() => ({ ...run, at: Math.max(run.at + 1, Date.now()) }), ctx);
-				if (!["submitted", "unconfirmed", "answering", "resuming"].includes(run.state)) screens.observed(thing);
+				if (!["submitted", "unconfirmed", "answering", "resuming"].includes(run.state))
+					await screens.observed(thing, ctx);
 			};
 			async function begin(
 				goal: string,
@@ -352,7 +353,7 @@ export default defineFacet((host) => {
 					};
 					// Record the ID before asking NOCA. Never retry a write on a lost acknowledgement.
 					await kept.update(() => next, ctx);
-					screens.launch(thing, at.resource);
+					await screens.launch(thing, at.resource, ctx);
 					try {
 						const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 						await start(profile, cli, task, goalOf(next, new Date(), zone), next.unattended);
@@ -555,7 +556,7 @@ export default defineFacet((host) => {
 			async function restart({ profile, cli, resource }: Awaited<ReturnType<typeof checked>>, ctx: Ctx) {
 				const { sending: _, cursor: __, ...run } = current();
 				await save({ ...run, state: "resuming", resumingSince: Date.now() }, ctx);
-				screens.launch(thing, resource);
+				await screens.launch(thing, resource, ctx);
 				try {
 					await resume(profile, cli, run.task);
 					await save({ ...current(), stages: [...run.stages, stage("resumed")] }, ctx);
@@ -730,7 +731,7 @@ export default defineFacet((host) => {
 								},
 								ctx,
 							);
-							screens.launch(thing, at.resource);
+							await screens.launch(thing, at.resource, ctx);
 							try {
 								const failed = await respond(at.profile, at.cli, task, question, reply).then(
 									() => false,

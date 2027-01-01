@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { keysyms, pause } from "../keys.ts";
 import { type RelayEnd, RfbRelay, vncResponse } from "../rfb.ts";
 import { Screens, screenOf } from "../screens.ts";
@@ -114,6 +115,11 @@ it("checks each event separately and releases only forwarded keys and drag on re
 	assert.deepEqual(r.vm(), Buffer.from([4, 0, 0, 0, 0, 0, 0, 97, 5, 0, 0, 3, 0, 4]));
 });
 
+function bindLaunches(screens: Screens) {
+	const value = { pending: [] };
+	return screens.bindLaunches({ value, change: async (fn) => fn(value) });
+}
+
 const ticket = (thing: string, resource: string, control = false) =>
 	({ thing, resource, object: "box", binding: "a", control, person: "first", signIn: "browser" }) as Parameters<
 		Screens["admit"]
@@ -147,6 +153,7 @@ it("retires only the changed desktop's live sockets and outstanding tickets", ()
 
 it("excludes aliases from grant through expiry, before and after the single-use ticket opens", async (t) => {
 	const screens = new Screens();
+	bindLaunches(screens);
 	let now = 0;
 	t.mock.method(Date, "now", () => now);
 	const first = ticket("first", "host1/vm1", true);
@@ -187,8 +194,24 @@ it("excludes aliases from grant through expiry, before and after the single-use 
 	await grant(otherHost);
 });
 
+it("fails closed without the server's launch store, including while it reopens", async () => {
+	const screens = new Screens();
+	const a = ticket("one", "one");
+	const change = () => screens.change(a.thing, a, async () => 1);
+	await assert.rejects(change(), /resource busy/);
+	const unbind = bindLaunches(screens);
+	assert.equal(await change(), 1);
+	unbind();
+	await assert.rejects(change(), /resource busy/);
+	await assert.rejects(
+		screens.withInfrastructure("one", async () => 1),
+		/resource busy/,
+	);
+});
+
 it("keeps four views per target and refuses infrastructure changes while any view or mutation is pending", async () => {
 	const screens = new Screens();
+	bindLaunches(screens);
 	const a = ticket("one", "one");
 	const work = async () => 1;
 	const change = () => screens.withInfrastructure("another-machine", work);
@@ -215,10 +238,10 @@ it("keeps four views per target and refuses infrastructure changes while any vie
 	await assert.rejects(screens.change("alias", a, work));
 	slow.resolve();
 	await writing;
-	screens.launch(a.thing, a.resource);
+	await screens.launch(a.thing, a.resource, ctx);
 	await assert.rejects(change());
 	await assert.rejects(screens.change("alias", a, work));
-	screens.observed(a.thing);
+	await screens.observed(a.thing, ctx);
 	screens.setUnsafe(a.object, true);
 	await assert.rejects(screens.change(a.thing, a, work));
 	assert.throws(() => screens.admit(a));
