@@ -204,7 +204,7 @@ it("fails closed without the server's launch store, including while it reopens",
 	unbind();
 	await assert.rejects(change(), /resource busy/);
 	await assert.rejects(
-		screens.withInfrastructure("one", async () => 1),
+		screens.withInfrastructure("all", async () => 1),
 		/resource busy/,
 	);
 });
@@ -242,7 +242,7 @@ it("retires input immediately but excludes controllers and writers until the rel
 		/control/,
 	);
 	await assert.rejects(
-		screens.withInfrastructure("host", async () => assert.fail("resource changed")),
+		screens.withInfrastructure("all", async () => assert.fail("resource changed")),
 		/views/,
 	);
 	t.mock.timers.tick(1);
@@ -272,7 +272,13 @@ it("keeps four views per target and refuses infrastructure changes while any vie
 	bindLaunches(screens);
 	const a = ticket("one", "one");
 	const work = async () => 1;
-	const change = () => screens.withInfrastructure("another-machine", work);
+	const change = () => screens.withInfrastructure("all", work);
+	await screens.withInfrastructure(new Set([a.object]), async () => {
+		const independent = { ...a, object: "other-host-box", resource: "other-host-vm" };
+		await assert.rejects(screens.change(a.thing, a, work, "interrupt"));
+		await assert.rejects(screens.change(a.thing, independent, work));
+		assert.equal(await screens.change(a.thing, independent, work, "interrupt"), 1);
+	});
 	const pending = screens.admit(a);
 	await assert.rejects(change());
 	screens.take(token(pending), principal);
@@ -284,7 +290,7 @@ it("keeps four views per target and refuses infrastructure changes while any vie
 	for (const view of views) view.leave();
 	await assert.rejects(change());
 	alias.leave();
-	await screens.withInfrastructure("one", async () => {
+	await screens.withInfrastructure("all", async () => {
 		await assert.rejects(change());
 		await assert.rejects(screens.withTarget(work));
 		await assert.rejects(screens.change(a.thing, a, work));

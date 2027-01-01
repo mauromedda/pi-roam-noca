@@ -35,6 +35,7 @@ type Review = {
 	previous?: RecordOfJob;
 	action?: Action;
 };
+const objects = (review: Review) => new Set([...review.at.byBox.values()].map((box) => box.object));
 const nonce = () => randomBytes(16).toString("hex");
 const denied = () => forbidden("NOCA infrastructure requires a signed-in workspace Admin with machine Use");
 
@@ -119,7 +120,7 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, screens: Screen
 					dispatched.resolve();
 				},
 			);
-			await screens.withInfrastructure(scope.machine, async () => {
+			await screens.withInfrastructure(objects(review), async () => {
 				const at = await recheck(review, cmd);
 				await idle(at, cmd.cli, review.expires);
 				// Task lists can be slow. The original host, identities and links must still match.
@@ -200,7 +201,7 @@ export function serveResources(host: FacetHost<PiRoamPrincipal>, screens: Screen
 					const job = review.previous;
 					const before = job?.uncertain;
 					if (review.action || job?.status.state !== "unknown" || !before) throw cliFailure();
-					return screens.withInfrastructure(scope.machine, async () => {
+					return screens.withInfrastructure(objects(review), async () => {
 						const cmd = await connect(ctx);
 						const at = await recheck(review, cmd);
 						await idle(at, cmd.cli, review.expires);

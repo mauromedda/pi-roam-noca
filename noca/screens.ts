@@ -81,7 +81,7 @@ export class Screens {
 	readonly #writing = new Map<string, string>();
 	readonly #unsafe = new Set<string>();
 	#launches?: LaunchStore;
-	#infrastructure = false;
+	#infrastructure: ReadonlySet<string> | "all" | undefined;
 	#targets = 0;
 
 	#expire() {
@@ -114,17 +114,17 @@ export class Screens {
 
 	/** Called only by the confirmed lifecycle path. Unknown Pi/SSH machine aliases are possible, so
 	 * require a quiet server during this bounded operation; unrelated task reads still proceed. */
-	async withInfrastructure<T>(_machine: string, operation: () => Promise<T>): Promise<T> {
+	async withInfrastructure<T>(objects: ReadonlySet<string> | "all", operation: () => Promise<T>): Promise<T> {
 		this.#expire();
 		if (this.#infrastructure || this.#targets || this.#open.size || this.#tickets.size || this.#pending().length)
 			throw invalid("args", "Close desktop views and wait for pending changes", {
 				message: handoffMessages.message("viewers"),
 			});
-		this.#infrastructure = true;
+		this.#infrastructure = objects;
 		try {
 			return await operation();
 		} finally {
-			this.#infrastructure = false;
+			this.#infrastructure = undefined;
 		}
 	}
 
@@ -135,8 +135,11 @@ export class Screens {
 		} else this.#unsafe.delete(object);
 	}
 
-	async withTarget<T>(operation: () => Promise<T>): Promise<T> {
-		if (this.#infrastructure) throw changing();
+	async withTarget<T>(operation: () => Promise<T>, interrupt?: string): Promise<T> {
+		// A long provisioning job must not prevent a human from stopping or pausing a task
+		// outside its verified inventory. This exception never starts or resumes work.
+		if (this.#infrastructure && (!interrupt || this.#infrastructure === "all" || this.#infrastructure.has(interrupt)))
+			throw changing();
 		this.#targets++;
 		try {
 			return await operation();
@@ -179,7 +182,12 @@ export class Screens {
 	}
 
 	/** Inside a single follower.inTurn for this target. Nested receipts and retries share its line. */
-	async change<T>(thing: string, { resource, object }: DesktopKey, operation: () => Promise<T>): Promise<T> {
+	async change<T>(
+		thing: string,
+		{ resource, object }: DesktopKey,
+		operation: () => Promise<T>,
+		kind?: "interrupt",
+	): Promise<T> {
 		this.#expire();
 		if (this.#unsafe.has(object)) throw changing();
 		const held = this.#writing.get(resource);
@@ -191,7 +199,7 @@ export class Screens {
 		for (const { ticket } of this.#open) if (ticket.resource === resource && ticket.control) throw inUse();
 		this.#writing.set(resource, thing);
 		try {
-			return await this.withTarget(operation);
+			return await this.withTarget(operation, kind === "interrupt" ? object : undefined);
 		} finally {
 			this.#writing.delete(resource);
 		}

@@ -8,9 +8,11 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 	type SignInId,
+	Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { owner, person, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { Target } from "../contract.ts";
 import { type Action, Resources } from "../resource-contract.ts";
 import { resourceMachine } from "./resource-fixture.ts";
 
@@ -169,8 +171,35 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 				await held.confirm({ stamp: review.stamp }, c);
 				return ended();
 			}
+			// Hold the actual unlink between dispatch and acknowledgement. Another target for the
+			// pair cannot launch, admit a controller or race another change through a second hold.
+			const alias = (
+				await (
+					await c.get(Workspace, { workspace })
+				).makeThing!(
+					{
+						name: "Another target",
+						kind: Target.name,
+						input: { machine, runtime: "native", sandbox: "work", vm: "desk", agentStart: false },
+					},
+					c,
+				)
+			).thing;
+			const target = await c.get(Target.contract, { workspace, thing: alias });
+			const wait = Promise.withResolvers<void>();
+			mock.hold = wait.promise;
 			mock.lose = true;
-			result = await change(unlink);
+			const inventory = await held.inventory({}, c);
+			const confirm = await held.preview({ stamp: inventory.stamp!, action: unlink }, c);
+			try {
+				assert.equal((await held.confirm({ stamp: confirm.stamp }, c)).state, "running");
+				await assert.rejects(target.start!({ query: "Look" }, c), /resource busy/);
+				await assert.rejects(target.openScreen!({ control: true }, c), /resource busy/);
+				assert.ok(!mock.calls.some((line) => line.startsWith("task start")));
+			} finally {
+				wait.resolve();
+			}
+			result = await ended();
 			assert.equal(result.job?.state, "unknown");
 			assert.equal(result.inventory?.desktops[0]?.sandbox, undefined);
 			await assert.rejects(held.preview({ stamp: result.stamp!, action: link }, c));

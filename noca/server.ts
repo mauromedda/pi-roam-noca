@@ -395,11 +395,11 @@ export default defineFacet((host) => {
 			async function stopped(run: KeptRun, ctx: Ctx, tick: "use" | "manage" = "use") {
 				if (run.binding) {
 					const at = await checked(ctx, run, reach(ctx, tick));
-					await screens.change(thing, at, () => stop(at.profile, at.cli, run.task));
+					await screens.change(thing, at, () => stop(at.profile, at.cli, run.task), "interrupt");
 				} else {
 					// Legacy runs have no verified binding. Preserve Stop, but only on a quiet server.
 					const { profile, cli } = reach(ctx, tick);
-					await screens.withInfrastructure(profile.machine, () => stop(profile, cli, run.task));
+					await screens.withInfrastructure("all", () => stop(profile, cli, run.task));
 				}
 				const { sending, ...rest } = run;
 				if (sending) rest.answered = run.answered.slice(0, -1);
@@ -735,11 +735,11 @@ export default defineFacet((host) => {
 					});
 				},
 				pause: ({ task }, ctx) =>
-					modifying(async () => {
+					inTurn(async () => {
 						const run = current(task);
 						if (!run.binding || run.state !== "running") throw busy();
 						const at = await checked(ctx, run, reach(ctx, "manage"));
-						await screens.change(thing, at, () => pause(at.profile, at.cli, run.task));
+						await screens.change(thing, at, () => pause(at.profile, at.cli, run.task), "interrupt");
 						// Even an immediate “Paused” contains no requests. The follower must record the
 						// fresh status (including a question saved concurrently) before handoff.
 						const { cursor: _, ...rest } = run;
