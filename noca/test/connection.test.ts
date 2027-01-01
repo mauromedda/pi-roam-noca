@@ -59,6 +59,7 @@ case "$1 $2" in
  'vm list') echo '{"vms":[{"id":"vm1","created_at":"2026-12-27T18:00:00Z","os":"macos-arm64","kind":"local","status":"ready","linked_sandbox":"pi-native"}]}';;
  'task stop') echo Stopped;;
  'vm services') echo '{"vm":"vm1","state":"running","services":[{"name":"computer","port":8000,"listening":true,"live":true,"ready":true,"owned":true}]}';;
+ 'task list') echo '{"tasks":[]}' ;;
  'task start') echo "Started harness task $5 in sandbox $3";;
  *) exit 1;;
 esac\n`,

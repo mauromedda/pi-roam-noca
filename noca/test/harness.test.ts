@@ -61,6 +61,7 @@ case "$1 $2" in
  'sandbox info') echo '{"sandbox":{"openshell_object_id":"original","id":"'"$3"'","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"vm-'"$3"'"}}';;
  'vm list') echo '{"vms":[{"id":"vm-pi-read","created_at":"2026-12-27T18:00:00Z","status":"ready","os":"windows","kind":"byovm","linked_sandbox":"pi-read"},{"id":"vm-pi-native","created_at":"2026-12-27T18:00:00Z","status":"ready","os":"windows","kind":"byovm","linked_sandbox":"pi-native"},{"id":"vm-pi-codex","created_at":"2026-12-27T18:00:00Z","status":"ready","os":"windows","kind":"byovm","linked_sandbox":"pi-codex"}]}';;
  'vm services') echo '{"vm":"vm-pi-read","state":"running","services":[{"name":"computer","port":8000,"listening":true,"live":true,"ready":true,"owned":true}]}';;
+ 'task list') echo '{"tasks":[]}' ;;
  'task start') if [ -f next ]; then mv next status; fi; echo "Started harness task $5 in sandbox $3";;
  'task status') sed "s/__ID__/$5/" status;;
  'task respond') echo '{"state":"running","requests":[],"task_id":"__ID__"}' > status;echo Responded;;
@@ -411,6 +412,7 @@ printf '%s %s %s\\n' "$1" "$2" "$3" >> calls
 case "$1 $2" in
  'sandbox info') echo '{"sandbox":{"openshell_object_id":"'"$(cat generation 2>/dev/null || echo original)"'","id":"'"$3"'","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"vm-'"$3"'"}}';;
  'vm list') echo '{"vms":[{"id":"vm-fast","created_at":"2026-12-27T18:00:00Z","status":"ready","os":"windows","kind":"byovm","linked_sandbox":"fast"},{"id":"vm-slow","created_at":"2026-12-27T18:00:00Z","status":"ready","os":"windows","kind":"byovm","linked_sandbox":"slow"}]}';;
+ 'task list') echo '{"tasks":[]}' ;;
  'task start') if [ -f occupied ];then echo 'Error: agent failed to start: runner_active' >&2; echo '{"command":"run","task_id":"'"$5"'","ok":false,"error":{"code":"runner_active","retryable":true}}' >&2;exit 1;fi
  if [ -f lose-retry ]; then touch absent; exit 1; fi
  if [ -f start-lost ];then exit 1;fi;if [ -z "$6" ] && [ -f resume-lost ];then sleep .4;exit 1;fi;echo "Started harness task $5 in sandbox $3";;
@@ -751,6 +753,7 @@ esac\n`,
 		);
 		offset += 301_000;
 		const readsBefore = await count("task status fast");
+		const listsBefore = await count("task list");
 		server = await server.restart(ctx);
 		await listen();
 		await eventually(
@@ -771,7 +774,7 @@ esac\n`,
 		);
 		await assert.rejects(again());
 		assert.equal(await count("task start fast"), submitted);
-		assert.equal(await count("task list"), 0);
+		assert.equal(await count("task list"), listsBefore, "never use a task list to reconcile an uncertain start");
 		await clear("refusal");
 		await clear("down");
 		await say("running");

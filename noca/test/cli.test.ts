@@ -25,6 +25,7 @@ import {
 import { sandboxName } from "../contract.ts";
 import { Follower } from "../follower.ts";
 import { goalOf, goesOn, type KeptRun, RETRIES } from "../goal.ts";
+import { accountId, activeTask, controlAttempt } from "../handoff.ts";
 import { newsId, withNews } from "../news.ts";
 
 const profile = {
@@ -54,6 +55,67 @@ const answering = (answer: string) => {
 	return { calls, cli };
 };
 const started = `Started harness task ${task} in sandbox ${profile.sandbox}\n`;
+
+it("accepts only a complete task inventory, and recognizes a stopped legacy pause", async () => {
+	const row = { task_id: task, state: "paused" };
+	const inventory = (list: unknown) => activeTask(profile, async () => JSON.stringify(list));
+	for (const list of [
+		{},
+		{ tasks: {} },
+		{ tasks: [], next: "more" },
+		{ tasks: [null] },
+		{ tasks: [{}] },
+		{ tasks: [row, row] },
+		{ tasks: [row, { ...row, task_id: "other" }] },
+	])
+		await assert.rejects(inventory(list));
+	await assert.rejects(activeTask(profile, async () => "noise"));
+	await assert.rejects(accountId(async () => "unknown"));
+	const terminal = ["completed", "stopped", "failed"].map((state) => ({ task_id: state, state }));
+	const found = answering(JSON.stringify({ tasks: [...terminal, { ...row, reason: "stopped" }] }));
+	assert.equal(await activeTask(profile, found.cli), undefined);
+	assert.deepEqual(found.calls, [["task", "list", profile.sandbox]]);
+	assert.deepEqual(await inventory({ tasks: [...terminal, row] }), { task, state: "paused" });
+});
+
+it("reserves control only for verified idle or a fresh matching Native pause without a question", async () => {
+	const paused = { state: "paused", task, question: null };
+	const list = (state: string) => JSON.stringify({ tasks: state ? [{ task_id: task, state }] : [] });
+	const idle = async () => list("");
+	assert.equal(await controlAttempt(codex, idle), null);
+	await assert.rejects(controlAttempt(profile, idle, paused));
+	for (const state of [
+		"waiting",
+		"awaiting_feedback",
+		"interrupted",
+		"unknown",
+		"pause_requested",
+		"running",
+		"paused",
+	]) {
+		await assert.rejects(controlAttempt(codex, async () => list(state)));
+		if (state !== "paused") await assert.rejects(controlAttempt(profile, async () => list(state)));
+	}
+	const fresh =
+		(state: string, requests: object[] = []) =>
+		async (args: string[]) => {
+			if (args[1] === "list") return list("paused");
+			if (args[1] !== "status") throw new Error("no fast reader");
+			assert.deepEqual(args, ["task", "status", profile.sandbox, "--task-id", task]);
+			return JSON.stringify({ task_id: task, state, requests });
+		};
+	assert.equal(await controlAttempt(profile, fresh("paused"), paused), task);
+	await assert.rejects(controlAttempt(profile, fresh("paused"), { ...paused, task: "stale" }));
+	await assert.rejects(controlAttempt(profile, fresh("paused"), { ...paused, state: "unconfirmed" }));
+	await assert.rejects(controlAttempt(profile, fresh("running"), paused));
+	await assert.rejects(
+		controlAttempt(
+			profile,
+			fresh("paused", [{ id: "q", status: "pending", kind: "input", payload: { question: "Now?" } }]),
+			paused,
+		),
+	);
+});
 
 it("refuses an unlinked, different, unsigned or other runtime's sandbox", async () => {
 	assert.equal(await verify(profile, async () => info), "original");
@@ -652,6 +714,10 @@ it("lists only desktop labels and eligibility, never credentials, host addresses
 	);
 	assert.equal((await desktopOf({ ...profile, vm: "pc", sandbox: "work" }, cli))?.live, false);
 	assert.equal(await desktopOf({ ...profile, sandbox: "mismatch" }, cli), undefined);
+	assert.equal(
+		await desktopOf(profile, async () => JSON.stringify({ vms: [vm, { ...vm, id: "ambiguous" }] })),
+		undefined,
+	);
 	for (const [desk, box, issue] of [
 		[{ status: "unreachable" }, {}, "notReady"],
 		[{}, { state: "starting" }, "notReady"],

@@ -1,6 +1,9 @@
+import assert from "node:assert/strict";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
-import { caseServer } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as ctx, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { caseServer, owner } from "@earendil-works/pi-roam/v1/testing";
+import { Target } from "../contract.ts";
 import { Runs } from "../server.ts";
 import { fakeVnc } from "./vnc.node.ts";
 
@@ -17,6 +20,40 @@ export async function screenDrop() {
 }
 export async function screenEnd() {
 	vnc?.close();
+}
+
+/** A second person on the test Pi signs in separately. Never return their grant to the test page. */
+export async function assertAliasBlocked(workspace: WorkspaceId, thing: string) {
+	const server = caseServer();
+	const person = await owner(server, ctx);
+	const { signIn } = await server.host.root(
+		async (c) =>
+			(await c.get(SignIns, {})).issue(
+				{
+					person: person.person,
+					name: person.name,
+					provider: "test",
+					subject: "second",
+					label: "test",
+					kind: "browser",
+				},
+				c,
+			),
+		ctx,
+	);
+	try {
+		await server.host.root(
+			async (c) => {
+				const alias = await c.get(Target.contract, { workspace, thing: thing as never });
+				await assert.rejects(alias.openScreen!({ control: true }, c), /Release desktop control/);
+				await assert.rejects(alias.start!({ query: "Look" }, c), /Release desktop control/);
+			},
+			ctx,
+			{ principal: { ...person, signIn } },
+		);
+	} finally {
+		await server.host.root(async (c) => (await c.get(SignIns, {})).revoke({ person: person.person, signIn }, c), ctx);
+	}
 }
 
 /** What NOCA says of the task from now on: its state, an open question (its ID and text) and its conclusion. */
@@ -47,6 +84,10 @@ export async function taskStatus(
 	await writeFile(`${file}.tmp`, JSON.stringify(answer));
 	await rename(`${file}.tmp`, file);
 }
+export async function activeAttempt(task_id: string, state: string) {
+	await writeFile(`${caseServer().home}/.local/bin/tasks`, JSON.stringify({ tasks: [{ task_id, state }] }));
+}
+
 /** The commands that changed a task, in order. */
 export async function taskCalls() {
 	const log = await readFile(`${caseServer().home}/.local/bin/calls`, "utf8").catch(() => "");
@@ -69,6 +110,7 @@ case "$1 $2 $3" in
  'sandbox info pi-native') echo '{"sandbox":{"openshell_object_id":"original","id":"pi-native","interface":"regular","agent_runtime":"native","state":"ready","linked_vm":"desk-1"}}';;
  'vm credentials desk-1') printf 'VNC  127.0.0.1:${port}\\nVNC_PASSWORD  ${password}\\n';;
  'vm services status') echo '{"vm":"desk-1","state":"running","services":[{"name":"browser","port":8001,"listening":true,"live":true,"ready":true,"owned":true}]}';;
+ 'task list pi-native'|'task list apple') if [ -e "$dir/tasks" ]; then cat "$dir/tasks"; else echo '{"tasks":[]}'; fi;;
  'task pause pi-native') echo 'Running';;
  'task stop pi-native') echo 'Stopped';;
  'task respond pi-native')

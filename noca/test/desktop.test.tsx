@@ -6,6 +6,8 @@ import { KindMake } from "@earendil-works/pi-roam/v1/web/kit";
 import { waitFor, within } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
 import {
+	activeAttempt,
+	assertAliasBlocked,
 	calls,
 	desktopFixture,
 	missingStart,
@@ -320,14 +322,15 @@ it(
 );
 
 /** A Native target on this device, its page shown, with a NOCA that answers. */
-async function taskPage(language?: string) {
+async function taskPage(language?: string, screen = false) {
 	const page = await componentPage({ as: "editor", ...(language ? { language } : {}) });
 	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
 	const id = await page.make(Target, {
 		name: "Travel · East",
 		input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: false },
 	});
-	await desktopFixture();
+	if (screen) await screenFixture("s3cret");
+	else await desktopFixture();
 	page.show(id, TargetView);
 	await page.screen.findByRole("button", { name: "Start task" });
 	const state = (wanted: string) => waitFor(() => assert.equal(card()?.dataset.nocaState, wanted), { timeout: 12000 });
@@ -396,6 +399,49 @@ it(
 		assert.match((await taskCalls())[2]!, /^task stop/);
 	},
 );
+
+it("requires a fresh pause and explicit release before a human resume", { timeout: 45000 }, async () => {
+	const { page, state, begin, press } = await taskPage(undefined, true);
+	try {
+		await begin("Look");
+		await state("running");
+		const task = card()!.dataset.nocaCard!;
+		await activeAttempt(task, "running");
+		await press("Take control");
+		await inPane().findByText(/Pause Native/, {}, { timeout: 8000 });
+		assert.equal((await screenSeen()).open, 0);
+		await press("Pause");
+		await waitFor(async () => assert.equal((await taskCalls()).length, 2));
+		await activeAttempt(task, "paused");
+		await taskStatus("paused");
+		await state("paused");
+		await press("Take control");
+		await inPane().findByText("Live, in control", {}, { timeout: 9000 });
+		const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
+		const alias = await page.make(Target, {
+			input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: false },
+		});
+		await assertAliasBlocked(page.team, alias);
+		await press("Resume");
+		await inPane().findByText(/Someone has control/, {}, { timeout: 8000 });
+		assert.equal((await taskCalls()).length, 2);
+		const release = await inPane().findByRole("button", { name: "Release control" });
+		release.focus();
+		await page.user.keyboard("{Enter}");
+		await inPane().findByText("Live, watching", {}, { timeout: 9000 });
+		assert.equal((await taskCalls()).length, 2);
+		await press("Resume");
+		await state("running");
+		assert.deepEqual((await taskCalls()).slice(1), [
+			`task pause pi-native --task-id ${task}`,
+			`task start pi-native --task-id ${task}`,
+		]);
+		page.render(null);
+		await waitFor(async () => assert.equal((await screenSeen()).open, 0));
+	} finally {
+		await screenEnd();
+	}
+});
 
 it("goes on after a failed page step, says so, and asks nothing of the person", { timeout: 40000 }, async () => {
 	const { state, begin, offered } = await taskPage();

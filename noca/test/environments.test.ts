@@ -63,6 +63,7 @@ case "$1 $2" in
  'vm list') echo '{"vms":[{"id":"desk","created_at":"'"$(cat created 2>/dev/null || echo 2026-12-27T18:00:00Z)"'","os":"${home === slow ? "macos-arm64" : "windows"}","kind":"byovm","status":"ready","linked_sandbox":"work"}]}';;
  'sandbox list') echo '{"sandboxes":[{"id":"work","linked_vm":"desk","agent_runtime":"native","state":"ready","interface":"regular"}]}';;
  'vm services') echo '{"vm":"desk","state":"running","services":[{"name":"browser","port":8001}]}';;
+ 'task list') echo '{"tasks":[]}' ;;
  'task start') if [ -f busy ]; then echo "Error: sandbox work already has active task other in state running; stop, destroy, or resume that task before starting $5" >&2; exit 1;fi;echo "Started harness task $5 in sandbox work";;
  'task status')
    if [ -f hold ]; then touch waiting; while [ -f hold ]; do sleep .1; done; fi

@@ -26,6 +26,7 @@ import { useState } from "react";
 import { LiveCard, NewsBody, Pending } from "./chat.tsx";
 import { ConnectionSection } from "./connection.tsx";
 import { hostLabel, LIVE_TOOL, NocaNews, type Report, Target, TargetView } from "./contract.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
 import { nocaPlugin } from "./plugin.ts";
@@ -57,7 +58,7 @@ export default defineFacet((_host, self) => {
 	});
 	entryRenderer(self, NocaNews, NewsBody);
 	composerPart(self, { slot: "below", part: nocaPlugin.id("pending"), component: Pending });
-	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, [...messages.translations, ...handoffMessages.translations]);
 });
 
 function Progress() {
