@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
+	activeTask,
 	desktopOf,
 	desktops,
 	pause,
@@ -25,7 +26,7 @@ import {
 import { sandboxName } from "../contract.ts";
 import { Follower } from "../follower.ts";
 import { goalOf, goesOn, type KeptRun, RETRIES } from "../goal.ts";
-import { accountId, activeTask, controlAttempt } from "../handoff.ts";
+import { accountId, controlAttempt } from "../handoff.ts";
 import { newsId, withNews } from "../news.ts";
 
 const profile = {

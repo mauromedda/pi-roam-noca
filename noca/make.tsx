@@ -37,9 +37,7 @@ export function NewTarget(props: MakeProps<Selection>) {
 	const usable = machines.kind === "ready" ? machines.rows.filter((m) => m.access === "use") : [];
 	const options = usable.map((m) => ({
 		value: m.machine,
-		label: usable.some((other) => m !== other && m.name === other.name)
-			? `${m.name} · ${m.machine.slice(-8)}`
-			: m.name,
+		label: usable.some((other) => m !== other && m.name === other.name) ? `${m.name} · ${m.machine}` : m.name,
 	}));
 	const picked = selected ? options.find((m) => m.value === selected) : options.length === 1 ? options[0] : undefined;
 	const machine = picked?.value;
@@ -64,7 +62,7 @@ export function NewTarget(props: MakeProps<Selection>) {
 				</RowList>
 			)}
 			<PickDesktop
-				key={machine}
+				key={`${props.workspace}:${machine}`}
 				{...props}
 				machine={machine}
 				machineName={picked?.label ?? ""}
@@ -237,7 +235,7 @@ function PickDesktop({
 			{choice?.desktop?.live === false && <RowNote>{t("noView")}</RowNote>}
 			<RowNote>{t("help")}</RowNote>
 			<SetupGuide workspace={workspace} machine={machine} name={machineName} blocked={busy} />
-			{machine && <ResourcePanel workspace={workspace} machine={machine} blocked={busy} />}
+			<ResourcePanel workspace={workspace} machine={machine} where={machineName} blocked={busy} />
 		</>
 	);
 }

@@ -14,26 +14,20 @@ import {
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
-import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { useState } from "react";
 import { sandboxName } from "./contract.ts";
 import { type Action, type Reading, Resources } from "./resource-contract.ts";
 import { resourceMessages } from "./resource-messages.ts";
 
-type Props = { machine: MachineId; workspace: WorkspaceId; blocked?: boolean };
+type Props = { machine: MachineId; workspace: WorkspaceId; where: string; blocked: boolean };
 const summary = (action: Action) =>
 	["sandbox" in action && action.sandbox, "vm" in action && action.vm].filter(Boolean).join(" ↔ ");
 const option = ({ id }: { id: string }) => ({ value: id, label: id });
 
 /** Holding a form does not contact NOCA. Never carry a review or draft over to another account. */
-export function ResourcePanel(props: Props) {
-	return <Management key={`${props.workspace}:${props.machine}`} {...props} />;
-}
-
-function Management({ workspace, machine, blocked }: Props) {
+export function ResourcePanel({ workspace, machine, where, blocked }: Props) {
 	const { t } = useMessages(resourceMessages);
 	const access = useHeld(Resources, { workspace, machine }, []);
-	const machines = useMachines(workspace);
 	const held = access.kind === "ready" ? access.held : undefined;
 	const action = useAction(held);
 	const [reading, show] = useState<Reading>();
@@ -63,9 +57,6 @@ function Management({ workspace, machine, blocked }: Props) {
 				: selected && desktop
 					? { kind, sandbox: box, vm: desktop }
 					: undefined;
-	const hosts = machines.kind === "ready" ? machines.rows : [];
-	const label = hosts.find((h) => h.machine === machine)?.name;
-	const where = label && hosts.filter((h) => h.name === label).length === 1 ? label : machine;
 	function read() {
 		freeze(undefined);
 		show(undefined);

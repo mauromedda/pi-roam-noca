@@ -85,8 +85,7 @@ it(
 		await begin(machine);
 		try {
 			page.render(<KindMake kind={Target.name} workspace={page.team} blocked={false} onState={() => {}} />);
-			const press = async (name: string | RegExp) =>
-				page.user.click(await page.screen.findByRole("button", { name }));
+			const press = async (name: string) => page.user.click(await page.screen.findByRole("button", { name }));
 			const pick = async (name: RegExp, option: string) => {
 				await page.user.click(await page.screen.findByRole("combobox", { name }, { timeout: 3000 }));
 				await page.user.click(await page.screen.findByRole("option", { name: option }, { timeout: 3000 }));

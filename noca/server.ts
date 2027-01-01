@@ -15,6 +15,7 @@ import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { account, Connections } from "./account.ts";
 import {
+	activeTask,
 	type Cli,
 	cliFailure,
 	identity,
@@ -30,11 +31,10 @@ import {
 	TaskNotFound,
 } from "./cli.ts";
 import { hostLabel, type Profile, RUN, type Run, START_CHECK_MS, type Stage, Target, WORKING } from "./contract.ts";
-
 import { Prepare, Profiles, serveDiscovery } from "./discovery.ts";
 import { ENDED, Follower, job, serveFollower, WAITING } from "./follower.ts";
 import { type Agent, expired, failureKeys, goalOf, goesOn, KeptRun, NO, reasonOf, YES } from "./goal.ts";
-import { accountId, activeTask, changing, controlAttempt } from "./handoff.ts";
+import { accountId, changing, controlAttempt } from "./handoff.ts";
 import { messages } from "./messages.ts";
 import { type Pending, serveNews, withNews } from "./news.ts";
 import { nocaPlugin } from "./plugin.ts";

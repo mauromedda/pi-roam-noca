@@ -3,8 +3,6 @@ import { activeTask, type Cli, cliFailure, status } from "./cli.ts";
 import type { Profile, Run } from "./contract.ts";
 import { handoffMessages } from "./handoff-messages.ts";
 
-export { activeTask };
-
 /** runOn and dedicated SSH both start in the account's home. Resolve on the far end, independently
  * of any Pi machine ID, DNS alias or SSH key. Nothing identifying the host comes back in clear. */
 const ACCOUNT = `import hashlib,json,os
