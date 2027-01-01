@@ -17,6 +17,8 @@ import { type ReactElement, useEffect, useRef, useState } from "react";
 import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
 import { keysyms, MODIFIERS, pause, TYPE_MAX } from "./keys.ts";
 import { messages } from "./messages.ts";
+import { PresenceView } from "./presence-view.tsx";
+import { PRESENCE } from "./presence-wire.ts";
 import styles from "./target.module.css";
 
 // 1.5.0: later releases load with a top-level await, which Pi refuses in a page script.
@@ -52,6 +54,7 @@ function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
 	};
 	socket.addEventListener("open", () => channel.onopen?.());
 	socket.addEventListener("message", ({ data }) => {
+		if (typeof data === "string" && data.startsWith(PRESENCE)) return;
 		if (!closed) channel.onmessage?.({ data });
 	});
 	socket.addEventListener("close", ({ code }) => {
@@ -95,6 +98,8 @@ function Viewer({ held, running, embedded = false }: Props) {
 	const [state, setState] = useState<State>("connecting");
 	const frame = useRef<HTMLDivElement>(null);
 	const box = useRef<HTMLDivElement>(null);
+	const viewport = useRef<HTMLDivElement>(null);
+	const wire = useRef<WebSocket | null>(null);
 	const viewer = useRef<InstanceType<typeof RFB> | undefined>(undefined);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const typing = useRef(false);
@@ -133,6 +138,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.background = "transparent";
 		rfb.addEventListener("connect", () => {
 			if (left) return;
+			wire.current = socket;
 			viewer.current = rfb;
 			setState("live");
 			if (shown.control) rfb.focus({ preventScroll: true });
@@ -143,6 +149,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		});
 		sized.observe(target);
 		return () => {
+			wire.current = null;
 			sized.disconnect();
 			leave();
 		};
@@ -355,7 +362,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 						/>
 					)}
 					<output className={styles.pasteNote}>{paste && paste !== "pasteHere" ? t(paste) : null}</output>
-					<div className={styles.viewport}>
+					<div ref={viewport} className={styles.viewport}>
 						<div ref={box} className={styles.picture} role="application" aria-label={t("screenLabel")} />
 						{!live && !watching && (
 							<span className={styles.opening}>
@@ -363,6 +370,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 							</span>
 						)}
 					</div>
+					{(live || watching) && <PresenceView socket={wire} box={box} viewport={viewport} running={running} />}
 				</div>
 			</div>
 			<div className={styles.captions}>
