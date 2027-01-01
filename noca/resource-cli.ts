@@ -135,8 +135,11 @@ async function controllers(vm: string, cli: Cli) {
 }
 
 /** Creation shares this gateway's registry. Never take a partial task list or a command error for idle. */
-export async function idle(at: Snapshot, cli: Cli, checks: ResourceChecks) {
-	for (const sandbox of at.byBox.keys()) check(!(await checks.activeTask({ sandbox }, cli)));
+export async function idle(at: Snapshot, cli: Cli, checks: ResourceChecks, expires: number) {
+	for (const sandbox of at.byBox.keys()) {
+		check(Date.now() < expires && !(await checks.activeTask({ sandbox }, cli)));
+	}
+	check(Date.now() < expires);
 }
 
 /** Only these four fixed commands can reach the write path. JSON mode skips create's optional link prompt. */
@@ -160,7 +163,8 @@ export async function plan(at: Snapshot, action: Action, commands: Commands) {
 		case "unlink": {
 			const box = at.byBox.get(action.sandbox);
 			const vm = at.byVM.get(action.vm);
-			check(box && vm);
+			// NOCA does not verify local Codex images or mark them as skipped (store_create.go).
+			check(box?.runtime === "native" && vm);
 			if (action.kind === "link") check(!box.vm && !vm.sandbox);
 			else check(box.vm === vm.id && vm.sandbox === box.id);
 			const info = decode(await cli(["sandbox", "info", box.id, ...json])).sandbox;

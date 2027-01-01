@@ -39,11 +39,39 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 	await assert.rejects(inventory({ ...editor, signIn: "editor" as SignInId }));
 	await assert.rejects(inventory({ kind: "worker", session: "other" as SessionId }));
 	await assert.rejects(inventory(user));
-	assert.deepEqual(mock.calls.length, 0);
+	assert.equal(mock.calls.length, 0);
+	const elevated = await person(server, { name: "Admin", in: [workspace], role: "admin" }, ctx);
 	await server.host.root(
 		async (c) => {
 			const held = await c.get(Resources, scope);
-			assert.equal(mock.calls.length, 0);
+			const reading = await held.inventory({}, c);
+			const { stamp } = await held.preview({ stamp: reading.stamp!, action: link }, c);
+			mock.whenListing = async () => {
+				await store.setRole(
+					{
+						workspace,
+						party: { kind: "person", person: elevated.person },
+						role: "editor",
+						source: { kind: "manual" },
+						by: { kind: "person", person: user.person },
+					},
+					ctx,
+				);
+			};
+			// Losing Admin during the last task check can close the caller's hold before the guard answers.
+			await held.confirm({ stamp }, c).catch(() => undefined);
+		},
+		ctx,
+		{ principal: { ...elevated, signIn: "elevated" as SignInId } },
+	);
+	mock.whenListing = undefined;
+	await assert.rejects(inventory({ ...elevated, signIn: "elevated" as SignInId }));
+	assert.equal(mock.changes.length, 0);
+	assert.equal((await inventory(principal)).job?.state, "blocked");
+	await server.host.root(
+		async (c) => {
+			const held = await c.get(Resources, scope);
+			mock.calls.length = 0;
 			const read = () => held.inventory({}, c);
 			async function preview(action: Action) {
 				const result = await read();
@@ -57,6 +85,9 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 			mock.work.image_verification_skipped = true;
 			await assert.rejects(read());
 			mock.work.image_verification_skipped = false;
+			mock.work.agent_runtime = "codex";
+			await assert.rejects(preview(link));
+			mock.work.agent_runtime = "native";
 			mock.desktops.push({ ...mock.desk });
 			await assert.rejects(read());
 			mock.desktops.pop();
@@ -76,6 +107,12 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 			mock.task = "paused";
 			assert.equal((await held.confirm({ stamp: busy.stamp }, c)).state, "blocked");
 			mock.task = "";
+			const stale = await preview(link);
+			mock.whenListing = () => {
+				mock.desk.address = "192.0.2.3";
+			};
+			assert.equal((await held.confirm({ stamp: stale.stamp }, c)).state, "blocked");
+			mock.whenListing = undefined;
 			const moved = await preview(link);
 			mock.work.openshell_object_id = "new";
 			assert.equal((await held.confirm({ stamp: moved.stamp }, c)).state, "blocked");
@@ -126,6 +163,10 @@ it("requires a signed-in Admin, freezes one change per review and rechecks on di
 			assert.equal(result.job?.state, "unknown");
 			assert.equal(result.inventory?.desktops[0]?.sandbox, undefined);
 			await assert.rejects(held.preview({ stamp: result.stamp!, action: link }, c));
+			mock.work.openshell_object_id = "replacement";
+			const replacement = await ended();
+			await assert.rejects(held.inspected({ stamp: replacement.stamp! }, c));
+			mock.work.openshell_object_id = "new";
 			const after = await ended();
 			assert.equal((await held.inspected({ stamp: after.stamp! }, c)).state, "inspected");
 			mock.lose = false;

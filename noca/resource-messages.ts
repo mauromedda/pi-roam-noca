@@ -4,6 +4,8 @@ export const resourceMessages = nocaPlugin.messages(
 	{
 		en: {
 			inventory: "Check resources",
+			localImage:
+				"NOCA does not verify local Codex images. Manage those links privately using the noca-manage guide.",
 			admin: "Infrastructure changes require a workspace Admin with Use on this machine.",
 			checking: "Checking resources…",
 			unavailable:
@@ -32,7 +34,7 @@ export const resourceMessages = nocaPlugin.messages(
 			prepareImpact:
 				"Download and provision the Multipass base and a new Ubuntu VM with controllers v0.0.2. Allow 6 CPUs, 8 GB RAM and 40 GB disk plus base storage. A failed setup may leave resources behind.",
 			linkImpact:
-				"Grant this sandbox access to the desktop, browser, terminal and signed-in accounts. NOCA changes policy and delivers credentials. Codex can act without asking.",
+				"Grant this sandbox access to the desktop, browser, terminal and signed-in accounts. NOCA changes policy and delivers credentials.",
 			unlinkImpact:
 				"Remove this sandbox’s desktop access. Saved targets that use this pair will stop working. No resource will be deleted.",
 			confirm: "Confirm change",
@@ -47,6 +49,8 @@ export const resourceMessages = nocaPlugin.messages(
 		},
 		it: {
 			inventory: "Verifica risorse",
+			localImage:
+				"NOCA non verifica le immagini Codex locali. Gestisci i loro collegamenti in privato con la guida noca-manage.",
 			admin: "Per modificare l’infrastruttura devi essere amministratore dello spazio di lavoro e poter usare la macchina.",
 			checking: "Verifica risorse…",
 			unavailable:
@@ -75,7 +79,7 @@ export const resourceMessages = nocaPlugin.messages(
 			prepareImpact:
 				"Scarica e prepara la base Multipass e una nuova VM Ubuntu con i controller v0.0.2. Servono 6 CPU, 8 GB di RAM e 40 GB di disco oltre allo spazio per la base. In caso di errore potrebbero rimanere risorse parziali.",
 			linkImpact:
-				"Consenti a questa sandbox di accedere a desktop, browser, terminale e account connessi. NOCA cambia le regole e consegna le credenziali. Codex può agire senza chiedere.",
+				"Consenti a questa sandbox di accedere a desktop, browser, terminale e account connessi. NOCA cambia le regole e consegna le credenziali.",
 			unlinkImpact:
 				"Rimuovi l’accesso della sandbox al desktop. Le destinazioni salvate che usano la coppia smetteranno di funzionare. Nessuna risorsa sarà eliminata.",
 			confirm: "Conferma modifica",
@@ -91,6 +95,8 @@ export const resourceMessages = nocaPlugin.messages(
 		},
 		de: {
 			inventory: "Ressourcen prüfen",
+			localImage:
+				"NOCA prüft lokale Codex-Images nicht. Verwalte diese Verknüpfungen privat mit der Anleitung noca-manage.",
 			admin: "Für Änderungen an der Infrastruktur brauchst du Admin-Rechte im Arbeitsbereich und das Recht, diesen Rechner zu nutzen.",
 			checking: "Ressourcen werden geprüft…",
 			unavailable:
@@ -119,7 +125,7 @@ export const resourceMessages = nocaPlugin.messages(
 			prepareImpact:
 				"Multipass-Basis und neue Ubuntu-VM mit Controllern v0.0.2 herunterladen und einrichten. Plane 6 CPUs, 8 GB RAM und 40 GB Speicher plus Platz für die Basis ein. Bei Fehlern können Ressourcen zurückbleiben.",
 			linkImpact:
-				"Dieser Sandbox Zugriff auf Desktop, Browser, Terminal und angemeldete Konten geben. NOCA ändert die Richtlinie und überträgt Zugangsdaten. Codex kann ohne Nachfrage handeln.",
+				"Dieser Sandbox Zugriff auf Desktop, Browser, Terminal und angemeldete Konten geben. NOCA ändert die Richtlinie und überträgt Zugangsdaten.",
 			unlinkImpact:
 				"Der Sandbox den Desktop-Zugriff entziehen. Gespeicherte Ziele mit diesem Paar funktionieren dann nicht mehr. Es werden keine Ressourcen gelöscht.",
 			confirm: "Änderung bestätigen",
