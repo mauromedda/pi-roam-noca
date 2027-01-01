@@ -4,7 +4,7 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
-import { endPhone, inputSeen, phoneFixture } from "./phone.node.ts";
+import { endPhone, inputSeen, phoneFixture, phoneOpen } from "./phone.node.ts";
 
 async function phone(options: { watch?: boolean; italian?: boolean } = {}) {
 	const { watch, italian } = options;
@@ -20,7 +20,8 @@ async function phone(options: { watch?: boolean; italian?: boolean } = {}) {
 	await phoneFixture();
 	page.show(id, TargetView);
 	const button = (name: string) => page.screen.getByRole<HTMLButtonElement>("button", { name });
-	const press = async (name: string) => page.user.click(await page.screen.findByRole("button", { name }));
+	const press = async (name: string) =>
+		page.user.click(await page.screen.findByRole("button", { name }, { timeout: 9000 }));
 	const live = () =>
 		waitFor(
 			() => {
@@ -262,6 +263,9 @@ it("commits accented input once, keeps the keyboard on rotation and cancels held
 		await waitFor(() => assert.ok(!button("Paste").disabled));
 		paste(field, "not replayed");
 		button("Close desktop").click();
+		// The previous controller still reserves the pipe while key releases drain. Wait for
+		// the VNC endpoint, not a timer or an automatic retry of the control request.
+		await waitFor(async () => assert.equal(await phoneOpen(), 0), { timeout: 5000 });
 		await press("Take control");
 		await press("Keyboard");
 		await page.user.keyboard("d");

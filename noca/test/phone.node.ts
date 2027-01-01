@@ -13,6 +13,9 @@ export async function inputSeen() {
 		up: desktop.seen.filter((m) => m[0] === 4 && !m[1]).map((m) => Buffer.from(m.slice(4)).readUInt32BE()),
 	};
 }
+export async function phoneOpen() {
+	return desktop.open.size;
+}
 export async function endPhone() {
 	desktop.close();
 }
