@@ -7,7 +7,16 @@ import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { waitFor, within } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
 import { chatFixture } from "./chat.node.ts";
-import { calls, desktopFixture, screenEnd, screenFixture, screenSeen, taskCalls, taskStatus } from "./desktop.node.ts";
+import {
+	calls,
+	desktopFixture,
+	screenDrop,
+	screenEnd,
+	screenFixture,
+	screenSeen,
+	taskCalls,
+	taskStatus,
+} from "./desktop.node.ts";
 
 type Page = Awaited<ReturnType<typeof componentPage>>;
 const inPane = () => within(document.querySelector<HTMLElement>("[data-noca-session]")!);
@@ -196,4 +205,40 @@ it("keeps controls usable on a phone when language and theme change", async () =
 			JSON.stringify(failure),
 			/^\{"kind":"fallback","namespace":"pi\.[^"]+","locale":"it","key":"[^"]+"\}$/,
 		);
+});
+
+it("recovers only the pane's watch during a chat task and delivers one result", { timeout: 60000 }, async () => {
+	const page = await componentPage({ viewport: { ...viewport, width: 2000 }, as: "editor" });
+	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
+	const id = await page.make(Target, {
+		name: "Travel",
+		input: { machine, runtime: "native", sandbox: "pi-native", vm: "desk-1", agentStart: true },
+	});
+	await screenFixture("s3cret");
+	try {
+		await taskStatus("running");
+		await open(page, id);
+		assert.equal(await calls(), "");
+		await page.user.click(document.querySelector<HTMLElement>("[contenteditable=true]")!);
+		await page.user.keyboard("Find flights{Enter}");
+		await inPane().findByText("Running", {}, { timeout: 30000 });
+		await page.user.click(inPane().getByRole("button", { name: "View desktop" }));
+		await inPane().findByText("Live, watching", {}, { timeout: 9000 });
+		await screenDrop();
+		await waitFor(() => assert.ok(document.querySelector('[data-noca-session] [data-noca-screen="recovering"]')));
+		await inPane().findByText("Live, watching", {}, { timeout: 9000 });
+		await taskStatus("completed", undefined, "Three flights found");
+		await inPane().findByText("Three flights found", {}, { timeout: 15000 });
+		await waitFor(() => assert.equal(document.querySelectorAll('[data-noca-news="completed"]').length, 1), {
+			timeout: 8000,
+		});
+		assert.match(document.querySelector('[data-noca-news="completed"]')!.textContent!, /Three flights found/);
+		assert.equal((await taskCalls()).length, 1);
+		assert.equal(page.calls.log.filter((c) => c.method === "openScreen").length, 2);
+		const seen = await screenSeen();
+		assert.equal(seen.open, 1);
+		assert.ok(!seen.types.some((type) => type === 4 || type === 5));
+	} finally {
+		await screenEnd();
+	}
 });
