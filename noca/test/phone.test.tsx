@@ -6,8 +6,12 @@ import { waitFor } from "@testing-library/dom";
 import { Target, TargetView } from "../contract.ts";
 import { endPhone, inputSeen, phoneFixture } from "./phone.node.ts";
 
-async function phone(watch = false) {
-	const page = await componentPage({ colorScheme: watch ? "dark" : "light" });
+async function phone(options: { watch?: boolean; italian?: boolean } = {}) {
+	const { watch, italian } = options;
+	const page = await componentPage({
+		colorScheme: watch ? "dark" : "light",
+		...(italian ? { expectErrors: "Pi 1.12.0 lacks pi.things.notGiven in Italian" } : {}),
+	});
 	await page.setViewport({ width: 390, height: 844, phone: true });
 	const machine = (await page.things.placesIn(page.pi)).find((r) => r.kind === ThisDevice.name)!.thing;
 	const id = await page.make(Target, {
@@ -68,7 +72,7 @@ function fingers(canvas: HTMLCanvasElement) {
 }
 
 it("pinches and pans locally, maps direct touch through zoom and never drives a watched desktop", async () => {
-	const { page, canvas, press, live } = await phone(true);
+	const { page, canvas, press, live } = await phone({ watch: true });
 	try {
 		assert.ok(!page.screen.queryByRole("button", { name: "Keyboard" }));
 		await page.loaded();
@@ -84,6 +88,10 @@ it("pinches and pans locally, maps direct touch through zoom and never drives a 
 		let moves = 0;
 		desktop.closest("[role=application]")!.addEventListener("noca-viewport", () => moves++);
 		pinch();
+		assert.equal(
+			desktop.dispatchEvent(new CustomEvent("gesturestart", { cancelable: true, detail: { type: "pinch" } })),
+			false,
+		);
 		const before = desktop.getBoundingClientRect();
 		point("down", 1, 0.5, 0.5);
 		point("move", 1, 0.7, 0.5);
@@ -122,7 +130,7 @@ it("pinches and pans locally, maps direct touch through zoom and never drives a 
 });
 
 it("moves a relative pointer, right-clicks, scrolls and releases drag lock on blur or mode change", async () => {
-	const { page, canvas, press, button } = await phone();
+	const { page, canvas, press, button } = await phone({ italian: true });
 	try {
 		await press("Touch controls");
 		await press("Trackpad");
@@ -150,6 +158,14 @@ it("moves a relative pointer, right-clicks, scrolls and releases drag lock on bl
 				[0, 11, 4],
 			]),
 		);
+		// The first finger alone would appear to be a pinch. With both, it is a horizontal scroll.
+		point("down", 1, 0.2, 0.5);
+		point("down", 2, 0.7, 0.5);
+		point("move", 1, 0.3, 0.5);
+		point("move", 2, 0.8, 0.5);
+		point("up", 1, 0.3, 0.5);
+		point("up", 2, 0.8, 0.5);
+		await waitFor(async () => assert.deepEqual((await inputSeen()).pointers.at(-2), [32, 11, 4]));
 		for (const leave of [() => window.dispatchEvent(new Event("blur")), () => press("Direct touch")]) {
 			await press("Drag lock");
 			tap(0.4, 0.4);
@@ -158,9 +174,28 @@ it("moves a relative pointer, right-clicks, scrolls and releases drag lock on bl
 			await waitFor(async () => assert.deepEqual((await inputSeen()).pointers.at(-1), [0, 11, 4]));
 			assert.equal(button("Drag lock").getAttribute("aria-pressed"), "false");
 		}
+		canvas.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, bubbles: true }));
+		window.dispatchEvent(new Event("blur"));
+		await waitFor(async () =>
+			assert.deepEqual((await inputSeen()).pointers.slice(-2), [
+				[1, 0, 0],
+				[0, 0, 0],
+			]),
+		);
+		assert.equal(document.getElementById("noVNC_mouse_capture_elem")?.style.display, "none");
 		await page.setLanguage("de");
 		await page.screen.findByRole("button", { name: "Rechtsklick" });
-		await press("Desktop schließen");
+		await page.setLanguage("it");
+		await page.screen.findByRole("button", { name: "Clic destro" });
+		await press("Chiudi desktop");
+		for (const error of page.errors)
+			assert.deepEqual(error, {
+				kind: "fallback",
+				namespace: "pi.things",
+				locale: "it",
+				key: "notGiven",
+				used: undefined,
+			});
 	} finally {
 		await endPhone();
 	}
@@ -216,6 +251,13 @@ it("commits accented input once, keeps the keyboard on rotation and cancels held
 		await press("Keyboard");
 		paste(field, "C");
 		await waitFor(async () => assert.deepEqual((await inputSeen()).down, [...expected, 0x43]));
+		await waitFor(() => assert.ok(!button("Paste").disabled));
+		paste(field, "not replayed");
+		button("Close desktop").click();
+		await press("Take control");
+		await press("Keyboard");
+		await page.user.keyboard("d");
+		await waitFor(async () => assert.deepEqual((await inputSeen()).down, [...expected, 0x43, 0x64]));
 		await press("Close desktop");
 	} finally {
 		await endPhone();

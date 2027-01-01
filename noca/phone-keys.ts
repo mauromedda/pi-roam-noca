@@ -2,6 +2,7 @@ import { keysyms, MODIFIERS, pause, TYPE_MAX } from "./keys.ts";
 import type { Remote } from "./touch.ts";
 
 export type Paste = "typing" | "pasteHere" | "pasteLong" | "pasteCheck";
+const delay = (key: number) => (key >= 0xff00 && key <= 0xffff ? 4 : pause(key));
 
 /** A short-lived keyboard: no text, scheduled strokes or deferred clipboard reads outlive its focus or connection. */
 export function bindKeys(
@@ -81,9 +82,9 @@ export function bindKeys(
 			const { key, held } = stroke;
 			for (const modifier of held) rfb.sendKey(modifier, null, true);
 			rfb.sendKey(key, null);
-			for (const modifier of held.reverse()) rfb.sendKey(modifier, null, false);
-			const delay = key < 0xff00 ? pause(key) : 4;
-			timer = window.setTimeout(next, delay * 2);
+			for (const modifier of held.toReversed()) rfb.sendKey(modifier, null, false);
+			// Leave room on *both* sides of an uncommon symbol for the VM to update its keyboard layout.
+			timer = window.setTimeout(next, delay(key) + (pending[0] ? delay(pending[0].key) : 0));
 		}
 		if (paste) {
 			// On Windows noVNC can defer Ctrl for 100 ms while detecting AltGr.
@@ -135,7 +136,7 @@ export function bindKeys(
 			soft.value = "";
 			if (!composing) return;
 			composing = false;
-			committed = event.data;
+			committed = event.data ?? "";
 			type(keysyms(committed));
 			queueMicrotask(() => {
 				committed = "";
