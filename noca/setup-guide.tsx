@@ -30,6 +30,7 @@ function next(report?: Report) {
 	if (!report) return "check";
 	if (report.cli !== "ready") return "install";
 	if (report.gateway !== "ready") return "gateway";
+	if (report.inventory !== "ready") return "review";
 	const available = report.desktops.filter((d) => d.state === "ready");
 	const pairs = report.sandboxes.filter((s) => s.state === "ready" && available.some((d) => d.id === s.vm));
 	const runtime = pairs.length && pairs.every((s) => s.runtime === "codex") ? "codex" : "native";
@@ -76,7 +77,7 @@ function Infrastructure({ report, name }: { report: Report; name: string }) {
 		<li key={s.id}>
 			{s.state === "ready" && "OpenShell → "}
 			{t("sandbox")} · {s.id} {s.runtime === "native" ? "Native" : s.runtime === "codex" ? "Codex" : ""} ·{" "}
-			{t(s.state)} · {t(s.link)} · {t(s.activity)}
+			{t(s.state)} · {t(s.image)} · {t(s.link)} · {t(s.activity)}
 			{s.state === "ready" &&
 				s.runtime &&
 				` → Router · ${testRoutes(report, s.runtime)
@@ -126,8 +127,8 @@ function Infrastructure({ report, name }: { report: Report; name: string }) {
 							<details>
 								<summary>
 									{d.name}
-									{d.name !== d.id && ` (${d.id})`} · {t(d.state)}{" "}
-									{sandbox ? `↔ ${sandbox.id} · ${t(sandbox.activity)}` : `· ${t(d.link)}`}
+									{d.name !== d.id && ` (${d.id})`} · {t(d.state)} · {t(d.link)}{" "}
+									{sandbox && `↔ ${sandbox.id} · ${t(sandbox.activity)}`}
 								</summary>
 								<ul>
 									{sandbox && box(sandbox)}
