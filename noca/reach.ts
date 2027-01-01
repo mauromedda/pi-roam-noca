@@ -114,6 +114,26 @@ export async function runOn(tools: Access, where: Machine, args: string[], ctx: 
 
 const binary = (at: MachineHost) => `${at.home}/.local/bin/noca`;
 
+/** Infrastructure has no target connection. Ask Multipass only for its inventory, never to change anything. */
+export async function multipassList(tools: Access, where: Machine, ctx: Context) {
+	const at = await machineOf(tools, where, ctx);
+	return execute(at, ["multipass", "list", "--format", "json"], 30, ctx);
+}
+
+/** Keep the same host as the preflight. NOCA itself allows 20 minutes just for VM launch. */
+export async function changeResource(
+	tools: Access,
+	where: Machine,
+	args: string[],
+	ctx: Context,
+	dispatch: () => void,
+) {
+	if (!where.host) throw cliFailure();
+	const at = await machineOf(tools, where, ctx);
+	dispatch();
+	return execute(at, [binary(at), ...args], args[1] === "create" ? 1800 : 90, ctx);
+}
+
 /** Distinguish an absent CLI from an offline machine or a refusal by NOCA. Never run a Windows shell. */
 export async function findAt(tools: Access, where: Machine, ctx: Context) {
 	const at = await machineOf(tools, where, ctx);
