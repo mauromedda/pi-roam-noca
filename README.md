@@ -6,6 +6,8 @@ You can answer questions in chat, watch a virtual desktop and take over when nee
 **Community project.** Not affiliated with or endorsed by NVIDIA or Earendil. NOCA is NVIDIA's computer-use agent.
 This plugin (`hikma.noca`) works with **NOCA 0.0.2** and **Pi Roam 1.12**.
 
+See the [roadmap](ROADMAP.md) for planned improvements to remote desktop, collaboration and setup.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-dark.png">
   <img src="docs/desktop-light.png" alt="Office desktop in Pi: the live browser shows IANA's Example Domains page beside the running task.">
