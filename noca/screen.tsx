@@ -15,9 +15,11 @@ import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import novnc, { type Channel } from "@novnc/novnc";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
-import { keysyms, MODIFIERS, pause, TYPE_MAX } from "./keys.ts";
 import { messages } from "./messages.ts";
+import phone from "./phone.module.css";
+import { type InputHandle, ScreenInput } from "./phone.tsx";
 import styles from "./target.module.css";
+import type { Remote } from "./touch.ts";
 
 // 1.5.0: later releases load with a top-level await, which Pi refuses in a page script.
 const RFB = "default" in novnc ? novnc.default : novnc;
@@ -60,12 +62,6 @@ function channelOf(socket: WebSocket, ended: (code: number) => void): Channel {
 	return channel;
 }
 
-/** noVNC tells the VM about a Ctrl pressed on Windows only after 100 ms: let go of the keys after that. */
-const SETTLE_MS = 150;
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const isPaste = (event: KeyboardEvent) =>
-	(event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "v";
-
 /**
  * noVNC holds a drag with a layer over the whole page. One left from a viewer that ended meanwhile, or from this
  * plugin's code before an update, would swallow every click: the drag is ended and the layer goes.
@@ -95,12 +91,11 @@ function Viewer({ held, running, embedded = false }: Props) {
 	const [state, setState] = useState<State>("connecting");
 	const frame = useRef<HTMLDivElement>(null);
 	const box = useRef<HTMLDivElement>(null);
-	const viewer = useRef<InstanceType<typeof RFB> | undefined>(undefined);
-	const field = useRef<HTMLTextAreaElement>(null);
-	const typing = useRef(false);
+	const viewer = useRef<Remote | undefined>(undefined);
+	const input = useRef<InputHandle>(null);
+	const [typing, setTyping] = useState(false);
 	/** The height the desktop had on the page while it fills the pane: its place stays, and so does the scroll. */
 	const [large, setLarge] = useState<number>();
-	const [paste, setPaste] = useState<"typing" | "pasteHere" | "pasteLong" | "pasteCheck">();
 	const stage = useRef<HTMLElement>(null);
 
 	useEffect(() => {
@@ -133,13 +128,13 @@ function Viewer({ held, running, embedded = false }: Props) {
 		rfb.background = "transparent";
 		rfb.addEventListener("connect", () => {
 			if (left) return;
-			viewer.current = rfb;
+			viewer.current = { rfb, channel };
 			setState("live");
 			if (shown.control) rfb.focus({ preventScroll: true });
 		});
 		// noVNC keeps its scale when the frame comes back to the size it connected at (after full screen): set it again.
 		const sized = new ResizeObserver(() => {
-			if (viewer.current === rfb) rfb.scaleViewport = true;
+			if (viewer.current?.rfb === rfb) rfb.scaleViewport = true;
 		});
 		sized.observe(target);
 		return () => {
@@ -148,20 +143,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 		};
 	}, [shown]);
 
-	// Cmd+V or Ctrl+V: kept from the VM, whose own clipboard is another one, and given to a field that may receive it.
 	const live = state === "live" && shown?.control === true;
-	useEffect(() => {
-		const at = frame.current;
-		if (!at || !live) return;
-		const down = (event: KeyboardEvent) => {
-			if (!isPaste(event) || event.target === field.current) return;
-			event.stopImmediatePropagation();
-			field.current?.focus({ preventScroll: true });
-		};
-		at.addEventListener("keydown", down, true);
-		return () => at.removeEventListener("keydown", down, true);
-	}, [live]);
-
 	// The keyboard's place follows the stage: to the desktop's frame as it opens, to the first button once it is gone.
 	const ended = shown !== undefined && state !== "connecting" && state !== "live";
 	const framed = manage !== undefined && (action.pending || (shown !== undefined && !ended));
@@ -186,57 +168,10 @@ function Viewer({ held, running, embedded = false }: Props) {
 
 	if (!manage) return null;
 
-	/** Back to the VM, with the keys held for a paste let go: it saw them pressed, never released. */
-	const back = () => {
-		const rfb = viewer.current;
-		if (!rfb) return;
-		for (const key of MODIFIERS) rfb.sendKey(key, null, false);
-		rfb.focus({ preventScroll: true });
-	};
-	/**
-	 * Types `text` into the VM `rfb` shows: never on its clipboard, which NOCA's model can read. The field keeps the
-	 * keyboard meanwhile, so a Ctrl still held for the shortcut can't turn letters into commands.
-	 */
-	const type = async (rfb: InstanceType<typeof RFB>, text: string) => {
-		if (!text || typing.current || viewer.current !== rfb) return;
-		const keys = keysyms(text);
-		if (keys.length > TYPE_MAX) return setPaste("pasteLong");
-		typing.current = true;
-		setPaste("typing");
-		field.current?.focus({ preventScroll: true });
-		try {
-			await wait(SETTLE_MS);
-			for (const key of MODIFIERS) rfb.sendKey(key, null, false);
-			for (const key of keys) {
-				await wait(pause(key));
-				if (viewer.current !== rfb) return setPaste(undefined); // ended, or another connection now
-				rfb.sendKey(key, null, true);
-				rfb.sendKey(key, null, false);
-				await wait(pause(key));
-			}
-			setPaste(keys.some((key) => pause(key) > 4) ? "pasteCheck" : undefined);
-		} finally {
-			typing.current = false;
-			if (viewer.current === rfb) back();
-		}
-	};
-	const pasteNow = () => {
-		const rfb = viewer.current;
-		if (!rfb) return;
-		// Where a page may not read the clipboard, the person pastes into the field instead.
-		void (navigator.clipboard?.readText?.() ?? Promise.reject()).then(
-			(text) => type(rfb, text),
-			() => {
-				setPaste("pasteHere");
-				field.current?.focus({ preventScroll: true });
-			},
-		);
-	};
 	const open = (control: boolean) =>
 		action.run(async (ctx) => {
 			setLarge(undefined);
 			show(undefined);
-			setPaste(undefined);
 			const { url } = await manage.openScreen({ control }, ctx);
 			if (!url) return;
 			setState("connecting"); // the last one may have ended: the frame comes back first
@@ -310,8 +245,8 @@ function Viewer({ held, running, embedded = false }: Props) {
 										<Button
 											density="compact"
 											hierarchy="tertiary"
-											disabled={paste === "typing"}
-											onClick={pasteNow}
+											disabled={typing}
+											onClick={() => input.current?.paste()}
 										>
 											{t("paste")}
 										</Button>
@@ -333,36 +268,26 @@ function Viewer({ held, running, embedded = false }: Props) {
 							</>
 						)}
 					</div>
-					{live && (
-						<textarea
-							ref={field}
-							className={paste === "pasteHere" ? styles.pasteField : styles.pasteHidden}
-							aria-label={t("pasteHere")}
-							placeholder={t("pasteHere")}
-							autoComplete="off"
-							rows={1}
-							tabIndex={paste === "pasteHere" ? 0 : -1}
-							value=""
-							onChange={() => undefined}
-							// The clipboard held no text: the field got the shortcut and nothing more.
-							onKeyUp={() => {
-								if (paste !== "pasteHere" && !typing.current) back();
-							}}
-							onPaste={(event) => {
-								event.preventDefault();
-								if (viewer.current) void type(viewer.current, event.clipboardData.getData("text/plain"));
-							}}
-						/>
-					)}
-					<output className={styles.pasteNote}>{paste && paste !== "pasteHere" ? t(paste) : null}</output>
 					<div className={styles.viewport}>
-						<div ref={box} className={styles.picture} role="application" aria-label={t("screenLabel")} />
+						<div className={`${styles.picture} ${phone.surface}`}>
+							<div ref={box} className={phone.box} role="application" aria-label={t("screenLabel")} />
+						</div>
 						{!live && !watching && (
 							<span className={styles.opening}>
 								<WorkingMark working />
 							</span>
 						)}
 					</div>
+					{(live || watching) && (
+						<ScreenInput
+							ref={input}
+							frame={frame}
+							box={box}
+							viewer={viewer}
+							control={live}
+							setTyping={setTyping}
+						/>
+					)}
 				</div>
 			</div>
 			<div className={styles.captions}>

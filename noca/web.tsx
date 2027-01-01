@@ -28,6 +28,7 @@ import { ConnectionSection } from "./connection.tsx";
 import { hostLabel, LIVE_TOOL, NocaNews, type Report, Target, TargetView } from "./contract.ts";
 import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
+import { phoneMessages } from "./phone-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Screen } from "./screen.tsx";
 import styles from "./target.module.css";
@@ -57,7 +58,7 @@ export default defineFacet((_host, self) => {
 	});
 	entryRenderer(self, NocaNews, NewsBody);
 	composerPart(self, { slot: "below", part: nocaPlugin.id("pending"), component: Pending });
-	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, [...messages.translations, ...phoneMessages.translations]);
 });
 
 function Progress() {
