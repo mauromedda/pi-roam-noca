@@ -99,6 +99,19 @@ A **target** in Pi points to one machine, runtime, sandbox and desktop.
 6. On a virtual Ubuntu desktop, press **View desktop** to watch. To use the mouse or keyboard yourself,
    press **Pause**, wait for **Paused**, then press **Take control**. [How the live view works](noca/README.md#the-live-desktop).
 
+## Beside chat (unreleased)
+
+In Coding, choose **+ → NOCA Desktop**. Pick a target and press **View desktop**. Opening the pane doesn't
+connect, and changing the selection closes only your view. If the picture drops, Pi can reconnect a watcher,
+not a controller. Use **Connection quality** to check the path to Pi and the incoming picture.
+
+Only one person at a time can control a desktop through this Pi. Ask the controller to **Release control**,
+then choose **Take control** yourself. To give it back to NOCA, release control and explicitly **Resume**
+the paused task. An active Codex task can't pause. [Touch controls and presence](noca/README.md#the-live-desktop).
+
+Adding a target? Use **Find desktops** first. For a new installation or a missing pair, see
+[guided setup, diagnostics and resource changes](noca/README.md#guided-setup-and-diagnostics).
+
 ## When NOCA asks
 
 Native normally searches, types and downloads without asking. The plugin tells it to ask before the last step of a
@@ -154,13 +167,14 @@ to the same conversation. This run used real NOCA, not the simulated desktop sho
 | NOCA Native on an Ubuntu host reached over SSH, controlling a virtual Ubuntu desktop | **Live**, from task submission to the result in chat |
 | Multiple hosts, including a stalled host; macOS and Windows desktops | **Simulated only** in automated tests |
 | NOCA on the Pi server itself, Radius, WSL2 or the Codex runtime | **No live test** |
+| Unreleased session pane, reconnect, touch, handoff, presence, setup and management | **Simulated only**. See the [outstanding live checks](ROADMAP.md). |
 
 The automated suite uses a temporary Pi, a fake NOCA CLI, a scripted chat agent and a local VNC server.
 [Run the tests](CONTRIBUTING.md#set-up) or [try a read-only task on your own desktop](#first-task).
 
 **Limits:** one task per sandbox. No Lite. Codex requires a separate sandbox and Responses; only a person can
 start it here and it runs without tool approvals. Only NOCA's Multipass desktops offer live view here. Use HTTPS
-or localhost and install `nc` on the NOCA machine. A phone's on-screen keyboard can't type into the desktop.
+or localhost and install `nc` on the NOCA machine. On-screen keyboard support is new since 0.12.2.
 
 ## Help and contributions
 

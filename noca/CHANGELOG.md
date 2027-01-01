@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Open a NOCA Desktop pane next to chat. Watch-only recovery rechecks the desktop and access. Inspect connection quality, use touch or trackpad mode and type with a soft keyboard.
+- Control is exclusive on a Pi server. Pause Native and wait for confirmation before taking over. Release control before resuming. See who's watching and optionally share pointers.
+- The new-target form adds operator steps, diagnostics, a map and separately authorized synthetic model tests. Admins can preview, confirm and verify supported sandbox, Multipass and link changes.
+- Requires Python 3 on the machine running NOCA for account checks. No change of automation engine. Live qualification remains open; see the roadmap.
+
 ## [0.12.2]
 
 - When a task fails, the card and chat can show an unverified finding from the last completed step separately from the error. The task stays failed. Pi omits the finding if it cannot tell which step finished last.

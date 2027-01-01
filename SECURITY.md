@@ -20,6 +20,14 @@ If the button is missing, ask in an issue only for a private reporting channel. 
 - **Watching isn't control.** The server rejects input in watch mode. It admits a viewer through Pi with a
   single-use ticket. The server reads the VNC password from NOCA, not from chat. It doesn't send it to the browser.
   Protect the network between the machine running NOCA and the desktop: VNC itself need not encrypt the screen.
+- **One controller per desktop on this server.** A control grant belongs to one signed-in connection. Automatic
+  watch retries never restore it. A control request is only a notice. Names and optional cursor positions are
+  scoped to a shared viewing context. Other contexts can still see anonymous use. This is not a lock against
+  other Pi installations, the local user, direct VNC, shell commands or external clients.
+- **Setup and management.** People who can make targets and use a machine can check that account's inventory
+  and routes, and can explicitly run a potentially billable synthetic model test. Restrict machine access.
+  Resource changes need a signed-in workspace Admin with machine Use, a fresh preview and confirmation. A link
+  grants the sandbox access to applications and accounts. After any interruption verify the real state first.
 - **A target's own SSH key** is encrypted in Pi's vault. Only its public part and the address are shown. The server
   uses a private temporary file during the connection. Compare the host fingerprint independently before trusting it.
   A changed host key blocks commands. People with Editor and agents with Admin can change the connection.
