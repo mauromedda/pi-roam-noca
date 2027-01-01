@@ -15,6 +15,7 @@ import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import novnc, { type Channel } from "@novnc/novnc";
 import { type ReactElement, useEffect, useEffectEvent, useRef, useState } from "react";
 import { SCREEN_AUTH, SCREEN_FORBIDDEN, type Target } from "./contract.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { messages } from "./messages.ts";
 import phone from "./phone.module.css";
 import { type InputHandle, ScreenInput } from "./phone.tsx";
@@ -90,6 +91,7 @@ export function Screen(props: Props) {
 }
 function Viewer({ held, running, embedded = false }: Props) {
 	const { t } = useMessages(messages);
+	const { t: handoff } = useMessages(handoffMessages);
 	const manage = held.can.manage;
 	const action = useAction(held);
 	const [shown, show] = useState<View>();
@@ -303,7 +305,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 											disabled={action.pending}
 											onClick={() => open(!shown.control)}
 										>
-											{t(shown.control ? "justWatch" : "takeControl")}
+											{shown.control ? handoff("release") : t("takeControl")}
 										</Button>
 									)}
 									{live && (
@@ -361,7 +363,7 @@ function Viewer({ held, running, embedded = false }: Props) {
 				</div>
 			</div>
 			<div className={styles.captions}>
-				{(live || watching) && <p>{t(live ? "controllingNote" : "watchingNote")}</p>}
+				{(live || watching) && <p>{live ? handoff("lease") : t("watchingNote")}</p>}
 				<p>{t("privacy")}</p>
 			</div>
 		</section>

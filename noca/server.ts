@@ -9,7 +9,7 @@ import {
 	type PiRoamPrincipal,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { callerOf, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerOf, givesTo, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -43,6 +43,7 @@ import {
 import { Prepare, serveDiscovery } from "./discovery.ts";
 import { ENDED, Follower, job, serveFollower, WAITING } from "./follower.ts";
 import { type Agent, expired, failureKeys, goalOf, goesOn, KeptRun, NO, reasonOf, YES } from "./goal.ts";
+import { accountId, activeTask, changing, controlAttempt } from "./handoff.ts";
 import { messages } from "./messages.ts";
 import { type Pending, serveNews, withNews } from "./news.ts";
 import { nocaPlugin } from "./plugin.ts";
@@ -150,15 +151,18 @@ export default defineFacet((host) => {
 			const tools: Tools = { things: self.get(Things, {}), keep: () => machines.value, secrets };
 			const signIns = self.get(SignIns, {});
 			const runtime = self.registry(ServerRuntime);
+			const rights = givesTo(self, workspace, caller);
 			function where(profile: Profile): Where {
 				return { workspace, thing, caller, profile, own: connection.value.value };
 			}
 			/** The target and NOCA's CLI for it, as this caller may use them now. */
-			function reach(ctx: Ctx) {
+			function reach(ctx: Ctx, tick: "use" | "manage" = "use") {
 				const profile = saved.value;
 				if (!profile) throw cliFailure();
 				const at = where(profile);
 				const cli: Cli = (args, program) => {
+					// Another caller's pending command or a slow status read may have outlived this role.
+					if (!rights.value[thing]?.ticks.includes(tick) || ctx.abortSignal?.aborted) throw cliFailure();
 					if (at.own !== connection.value.value) throw cliFailure();
 					return runAt(tools, at, args, ctx, program);
 				};
@@ -167,12 +171,23 @@ export default defineFacet((host) => {
 			// Check and act through one connection. Only a person's Check target accepts a replacement VM.
 			async function checked(ctx: Ctx, run?: KeptRun, route = reach(ctx), accept = false) {
 				const { where, profile, cli } = route;
-				const { desktop, binding } = await identity(profile, cli).catch((error) => {
-					screens.drop(thing);
-					throw error;
-				});
+				const { object, desktop, binding, resource } = await identity(profile, cli)
+					.then(async (pair) => {
+						// Only Multipass pairs support a relay. Existing non-live targets can still use the CLI
+						// without host Python; there is no control lease to reconcile on those desktops.
+						const account = pair.desktop.live
+							? await accountId(cli)
+							: where.own
+								? [where.own.hostKey, where.own.address.user]
+								: profile.machine;
+						return { ...pair, resource: JSON.stringify([account, profile.vm]) };
+					})
+					.catch((error) => {
+						screens.drop(thing);
+						throw error;
+					});
 				if (where.own !== connection.value.value) throw cliFailure();
-				screens.drop(thing, binding);
+				screens.drop(thing, binding, resource);
 				// Check target and View can discover a move while the old task is awaiting input.
 				const open = kept.value.value;
 				if (!run && open?.binding && !ENDED.has(open.state)) run = open;
@@ -190,7 +205,7 @@ export default defineFacet((host) => {
 					if (prior && !accept) throw replaced();
 					await profiles.update((p) => p && { ...p, desktop }, ctx);
 				}
-				return { ...route, binding, desktop };
+				return { ...route, binding, desktop, resource, object };
 			}
 			// An open task, especially an unanswered question, must stay on the original account.
 			function mayMove() {
@@ -205,6 +220,7 @@ export default defineFacet((host) => {
 					}, ctx);
 			}
 			const inTurn = <T>(work: () => Promise<T>) => follower.inTurn(thing, work);
+			const modifying = <T>(work: () => Promise<T>) => inTurn(() => screens.withTarget(work));
 			const mayStart = () =>
 				caller.kind !== "agent" || (saved.value?.runtime === "native" && saved.value.agentStart === true);
 			const unattended = () => saved.value?.runtime === "native" && !careful.value.value;
@@ -260,6 +276,7 @@ export default defineFacet((host) => {
 			/** Only mutations and recording a changed snapshot run on the target's line. */
 			const save = async (run: KeptRun, ctx: Ctx) => {
 				await kept.update(() => ({ ...run, at: Math.max(run.at + 1, Date.now()) }), ctx);
+				if (!["submitted", "unconfirmed", "answering", "resuming"].includes(run.state)) screens.observed(thing);
 			};
 			async function begin(
 				goal: string,
@@ -269,73 +286,81 @@ export default defineFacet((host) => {
 				ctx: Ctx,
 				retry?: KeptRun,
 			) {
-				const {
-					profile,
-					cli,
-					where: { own },
-				} = at;
-				const name = await tools.things.nameOf({ thing }, ctx);
-				const machine = own ? hostLabel(own.address) : await tools.things.nameOf({ thing: profile.machine }, ctx);
-				const label = retry?.label ?? [name, machine, at.desktop.system, profile.sandbox].join(" · ");
-				if (before) {
-					await stop(profile, cli, before);
-					await checked(ctx, current(), at);
-				}
-				if (retry && expired(retry.started)) {
-					const run = current();
-					await save(
-						withNews({
-							...run,
-							state: "stuck",
-							question: null,
-							conclusion: TIME_LIMIT,
-							stages: [...run.stages, stage("ended")],
-						}),
-						ctx,
-					);
-					return { state: "stuck", details: run.first ?? run.task };
-				}
-				const task = `pi-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
-				const requested = stage("requested");
-				const next: KeptRun = {
-					label,
-					binding: at.binding,
-					task,
-					goal,
-					unattended: unattended(),
-					hadInput: false,
-					here: false,
-					retries: retry?.retries ?? 0,
-					failures: retry?.failures ?? [],
-					answered: retry?.answered ?? [],
-					outbox: kept.value.value?.outbox ?? [],
-					question: null,
-					state: "submitted",
-					at: requested.at,
-					started: retry?.started ?? requested.at,
-					stages: [...(retry?.stages ?? []), requested],
-					...(by ? { by } : {}),
-					...(retry ? { first: retry.first ?? retry.task, retry: retry.retry! } : {}),
-				};
-				// Record the ID before asking NOCA. Never retry a write on a lost acknowledgement.
-				await kept.update(() => next, ctx);
-				try {
-					const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-					await start(profile, cli, task, goalOf(next, new Date(), zone), next.unattended);
-				} catch (error) {
-					if (error instanceof Occupied) {
-						const refused = { ...next, state: "busy" };
-						await save(retry ? withNews(refused) : refused, ctx);
-						follow(ctx);
-						throw invalid("args", "NOCA is busy with another task", { message: messages.message("busy") });
+				return screens.change(thing, at, async () => {
+					const {
+						profile,
+						cli,
+						where: { own },
+					} = at;
+					const name = await tools.things.nameOf({ thing }, ctx);
+					const machine = own
+						? hostLabel(own.address)
+						: await tools.things.nameOf({ thing: profile.machine }, ctx);
+					const label = retry?.label ?? [name, machine, at.desktop.system, profile.sandbox].join(" · ");
+					if (before) {
+						await stop(profile, cli, before);
+						await checked(ctx, current(), at);
 					}
-					await save({ ...next, state: "unconfirmed" }, ctx);
-					follow(ctx);
-					throw error;
-				}
-				await save({ ...next, state: "submitted", stages: [...next.stages, stage("accepted")] }, ctx);
-				follow(ctx, true);
-				return { state: "submitted", details: task };
+					if (retry && expired(retry.started)) {
+						const run = current();
+						await save(
+							withNews({
+								...run,
+								state: "stuck",
+								question: null,
+								conclusion: TIME_LIMIT,
+								stages: [...run.stages, stage("ended")],
+							}),
+							ctx,
+						);
+						return { state: "stuck", details: run.first ?? run.task };
+					}
+					if (await activeTask(profile, cli)) throw busy();
+					const now = await checked(ctx, retry, at);
+					if (now.binding !== at.binding || now.resource !== at.resource) throw changing();
+					const task = `pi-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+					const requested = stage("requested");
+					const next: KeptRun = {
+						label,
+						binding: at.binding,
+						task,
+						goal,
+						unattended: unattended(),
+						hadInput: false,
+						here: false,
+						retries: retry?.retries ?? 0,
+						failures: retry?.failures ?? [],
+						answered: retry?.answered ?? [],
+						outbox: kept.value.value?.outbox ?? [],
+						question: null,
+						state: "submitted",
+						at: requested.at,
+						started: retry?.started ?? requested.at,
+						stages: [...(retry?.stages ?? []), requested],
+						...(by ? { by } : {}),
+						...(retry ? { first: retry.first ?? retry.task, retry: retry.retry! } : {}),
+					};
+					// Record the ID before asking NOCA. Never retry a write on a lost acknowledgement.
+					await kept.update(() => next, ctx);
+					screens.launch(thing, at.resource);
+					try {
+						const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+						await start(profile, cli, task, goalOf(next, new Date(), zone), next.unattended);
+					} catch (error) {
+						if (error instanceof Occupied) {
+							const refused = { ...next, state: "busy" };
+							await save(retry ? withNews(refused) : refused, ctx);
+							follow(ctx);
+							throw invalid("args", "NOCA is busy with another task", { message: messages.message("busy") });
+						}
+						await save({ ...next, state: "unconfirmed" }, ctx);
+						follow(ctx);
+						throw error;
+					}
+					await save({ ...next, state: "submitted", stages: [...next.stages, stage("accepted")] }, ctx);
+					follow(ctx, true);
+					return { state: "submitted", details: task };
+				});
 			}
 			/** The deadline limits negative evidence, never a successful read. Never replay a lost start. */
 			async function reconcile(run: KeptRun, ctx: Ctx, wait: boolean) {
@@ -356,6 +381,7 @@ export default defineFacet((host) => {
 				await inTurn(async () => {
 					if (!same(run)) return;
 					await checked(ctx, run, at);
+					screens.observe(at, run.task, seen);
 					await record(current(), seen, ctx);
 					follow(ctx);
 				});
@@ -376,9 +402,15 @@ export default defineFacet((host) => {
 				const key = JSON.stringify([where(profile), task, run?.binding, run?.at, cursor, request, later]);
 				return follower.read(key, () => status(profile, cli, task, { cursor, request, ...guard(run) }));
 			}
-			async function stopped(run: KeptRun, ctx: Ctx) {
-				const { profile, cli } = run.binding ? await checked(ctx, run) : reach(ctx);
-				await stop(profile, cli, run.task);
+			async function stopped(run: KeptRun, ctx: Ctx, tick: "use" | "manage" = "use") {
+				if (run.binding) {
+					const at = await checked(ctx, run, reach(ctx, tick));
+					await screens.change(thing, at, () => stop(at.profile, at.cli, run.task));
+				} else {
+					// Legacy runs have no verified binding. Preserve Stop, but only on a quiet server.
+					const { profile, cli } = reach(ctx, tick);
+					await screens.withInfrastructure(profile.machine, () => stop(profile, cli, run.task));
+				}
 				const { sending, ...rest } = run;
 				if (sending) rest.answered = run.answered.slice(0, -1);
 				await save(
@@ -499,7 +531,8 @@ export default defineFacet((host) => {
 						await inTurn(async () => {
 							if (!same(run)) return;
 							const latest = current();
-							await checked(ctx, latest, route);
+							const at = await checked(ctx, latest, route);
+							screens.observe(at, latest.task, seen);
 							if (latest.sending) await receipt(latest, seen, ctx, started);
 							else await record(latest, seen, ctx, started);
 						});
@@ -509,9 +542,10 @@ export default defineFacet((host) => {
 				}
 				follow(ctx);
 			}
-			async function restart({ profile, cli }: ReturnType<typeof reach>, ctx: Ctx) {
+			async function restart({ profile, cli, resource }: Awaited<ReturnType<typeof checked>>, ctx: Ctx) {
 				const { sending: _, cursor: __, ...run } = current();
 				await save({ ...run, state: "resuming", resumingSince: Date.now() }, ctx);
+				screens.launch(thing, resource);
 				try {
 					await resume(profile, cli, run.task);
 					await save({ ...current(), stages: [...run.stages, stage("resumed")] }, ctx);
@@ -570,7 +604,7 @@ export default defineFacet((host) => {
 						active?.binding && active.state !== "stuck"
 							? await snapshot(active.task, ctx, active, false, route)
 							: null;
-					return inTurn(async () => {
+					return modifying(async () => {
 						if (last?.task !== kept.value.value?.task) throw busy();
 						const at = await checked(ctx, active, route);
 						if (last && seen && same(last) && ENDED.has(seen.state)) await record(current(), seen, ctx);
@@ -583,9 +617,9 @@ export default defineFacet((host) => {
 					const last = current(task);
 					if (!last.binding) throw busy();
 					if (uncertain(last)) return checkInstead(last, ctx);
-					return inTurn(async () => {
+					return modifying(async () => {
 						if (!same(last) || !["completed", "stopped", "failed", "stuck"].includes(last.state)) throw busy();
-						return begin(last.goal, last.by, held(last), await checked(ctx, last), ctx);
+						return begin(last.goal, last.by, held(last), await checked(ctx, last, reach(ctx, "manage")), ctx);
 					});
 				},
 				refresh: async (_args, ctx) => {
@@ -601,6 +635,7 @@ export default defineFacet((host) => {
 					if (task !== undefined && task !== run?.task && task !== run?.first) {
 						const route = await inTurn(() => checked(ctx, run ?? undefined));
 						const seen = await snapshot(task, ctx, undefined, false, route);
+						screens.observe(route, task, seen);
 						return { state: seen.state, details: task, ...findings(seen) };
 					}
 					const before = current();
@@ -653,65 +688,69 @@ export default defineFacet((host) => {
 				},
 				answer: async ({ task, question, asked, agree, text }, ctx) => {
 					open(task, question, asked, agree, text);
-					return inTurn(async () => {
+					return modifying(async () => {
 						const q = open(task, question, asked, agree, text);
 						const run = current();
-						const at = await checked(ctx, run);
-						// NOCA also acknowledges a repeat of an already consumed answer. Never send that repeat.
-						const live = await status(at.profile, at.cli, task, { request: question, ...guard(run) });
-						await checked(ctx, run, at);
-						if (live.receipt !== "pending" || !askable(live.state) || !sameRequest(q, live.question)) {
-							await record(run, live, ctx);
-							follow(ctx);
-							throw noQuestion();
-						}
-						const reply =
-							q.kind === "steps"
-								? `--decision=${agree ? "approve" : "deny"}`
-								: `--message=${text ?? (agree ? YES : NO)}`;
-						const answered = stage("answered");
-						// A disconnected CLI may still be running: allow its command timeout, both sandbox exec timeouts and margin.
-						const sending = { question: q, reply, until: answered.at + 180_000 };
-						await save(
-							{
-								...run,
-								state: "answering",
-								question: null,
-								sending,
-								hadInput: true,
-								answered: [...run.answered, { task, question }].slice(-20),
-								stages: [...run.stages, answered],
-							},
-							ctx,
-						);
-						try {
-							const failed = await respond(at.profile, at.cli, task, question, reply).then(
-								() => false,
-								() => true,
+						const at = await checked(ctx, run, reach(ctx, "manage"));
+						return screens.change(thing, at, async () => {
+							// NOCA also acknowledges a repeat of an already consumed answer. Never send that repeat.
+							const live = await status(at.profile, at.cli, task, { request: question, ...guard(run) });
+							await checked(ctx, run, at);
+							if (live.receipt !== "pending" || !askable(live.state) || !sameRequest(q, live.question)) {
+								await record(run, live, ctx);
+								follow(ctx);
+								throw noQuestion();
+							}
+							const reply =
+								q.kind === "steps"
+									? `--decision=${agree ? "approve" : "deny"}`
+									: `--message=${text ?? (agree ? YES : NO)}`;
+							const answered = stage("answered");
+							// A disconnected CLI may still be running: allow its command timeout, both sandbox exec timeouts and margin.
+							const sending = { question: q, reply, until: answered.at + 180_000 };
+							await save(
+								{
+									...run,
+									state: "answering",
+									question: null,
+									sending,
+									hadInput: true,
+									answered: [...run.answered, { task, question }].slice(-20),
+									stages: [...run.stages, answered],
+								},
+								ctx,
 							);
-							const after = await status(at.profile, at.cli, task, {
-								request: failed ? question : undefined,
-								...guard(current()),
-							});
-							await checked(ctx, current(), at);
-							if (failed && !(await receipt(current(), after, ctx))) throw cliFailure();
-							const { sending: _, ...rest } = current();
-							// A pause or interruption at either read belongs to the person, even after a successful respond.
-							if (WAITING.has(live.state) && WAITING.has(after.state) && !after.question && !after.recovery)
-								await restart(at, ctx);
-							else await record(rest, after, ctx);
-						} finally {
-							follow(ctx);
-						}
-						return {};
+							screens.launch(thing, at.resource);
+							try {
+								const failed = await respond(at.profile, at.cli, task, question, reply).then(
+									() => false,
+									() => true,
+								);
+								const after = await status(at.profile, at.cli, task, {
+									request: failed ? question : undefined,
+									...guard(current()),
+								});
+								await checked(ctx, current(), at);
+								if (failed && !(await receipt(current(), after, ctx))) throw cliFailure();
+								const { sending: _, ...rest } = current();
+								// A pause or interruption at either read belongs to the person, even after a successful respond.
+								if (WAITING.has(live.state) && WAITING.has(after.state) && !after.question && !after.recovery)
+									await restart(at, ctx);
+								else await record(rest, after, ctx);
+							} finally {
+								follow(ctx);
+							}
+							return {};
+						});
 					});
 				},
 				pause: ({ task }, ctx) =>
-					inTurn(async () => {
+					modifying(async () => {
 						const run = current(task);
 						if (!run.binding || run.state !== "running") throw busy();
-						const { profile, cli } = await checked(ctx, run);
-						await save({ ...run, state: await pause(profile, cli, run.task) }, ctx);
+						const at = await checked(ctx, run, reach(ctx, "manage"));
+						const state = await screens.change(thing, at, () => pause(at.profile, at.cli, run.task));
+						await save({ ...run, state }, ctx);
 						follow(ctx, true);
 						return {};
 					}),
@@ -720,24 +759,26 @@ export default defineFacet((host) => {
 					if (!run.binding || !["answered", "paused", "interrupted"].includes(run.state) || run.question)
 						throw busy();
 					// An unacknowledged resume may actually have succeeded. Check before sending another one.
-					const route = reach(ctx);
-					const seen = await snapshot(run.task, ctx, run, false, route);
-					return inTurn(async () => {
+					return modifying(async () => {
 						if (!same(run)) throw busy();
-						const at = await checked(ctx, run, route);
-						if (
-							seen.question ||
-							seen.recovery ||
-							(run.state === "answered"
-								? !WAITING.has(seen.state) || !canResume(run.resumingSince, seen)
-								: seen.state !== run.state)
-						) {
-							await record(current(), seen, ctx);
-							follow(ctx);
-							throw busy();
-						}
-						await restart(at, ctx);
-						return {};
+						const at = await checked(ctx, run, reach(ctx, "manage"));
+						return screens.change(thing, at, async () => {
+							const seen = await status(at.profile, at.cli, run.task, guard(run));
+							await checked(ctx, run, at);
+							if (
+								seen.question ||
+								seen.recovery ||
+								(run.state === "answered"
+									? !WAITING.has(seen.state) || !canResume(run.resumingSince, seen)
+									: seen.state !== run.state)
+							) {
+								await record(current(), seen, ctx);
+								follow(ctx);
+								throw busy();
+							}
+							await restart(at, ctx);
+							return {};
+						});
 					});
 				},
 				setAside: ({ task }, ctx) =>
@@ -752,29 +793,48 @@ export default defineFacet((host) => {
 				stop: ({ task }, ctx) =>
 					inTurn(async () => {
 						const run = current(task);
-						if (!ENDED.has(run.state)) await stopped(run, ctx);
+						if (!ENDED.has(run.state)) await stopped(run, ctx, "manage");
 						return {};
 					}),
-				...account(self, thing, connection, screens, inTurn, mayMove, changedAccount),
+				...account(self, thing, connection, screens, modifying, mayMove, changedAccount),
 				openScreen: async ({ control, retryOf }, ctx) => {
 					const person = ctx.principal;
 					if (person?.kind !== "person" || person.signIn === undefined) throw cliFailure();
 					// The sandbox is still linked to this VM, and the caller may reach the orchestrator.
-					const ticket = await inTurn(async () => {
-						const { where, desktop, binding } = await checked(ctx);
+					const signIn = person.signIn;
+					const admission = await modifying(async () => {
+						const at = await checked(ctx, undefined, reach(ctx, "manage"));
+						const { where, desktop, binding, resource, object } = at;
 						if (!desktop.live) return null;
-						// Only a comparison key, never a capability. A retry must pass the same checks as a new view.
-						const watchId = createHash("sha256")
-							.update(
-								JSON.stringify([thing, where.profile.machine, where.own?.hostKey, where.own?.address, binding]),
-							)
-							.digest("hex");
-						if (retryOf !== undefined && (control || retryOf !== watchId)) throw replaced();
-						return { path: screens.admit({ ...where, binding, control, person: person.person }), watchId };
+						const ticket = { ...where, binding, resource, object, control, person: person.person, signIn };
+						// This comparison key gives no access. Each retry still needs a fresh grant.
+						if (!control) {
+							const watchId = createHash("sha256")
+								.update(JSON.stringify([thing, where.workspace, signIn, resource, binding]))
+								.digest("hex");
+							if (retryOf !== undefined && retryOf !== watchId) throw replaced();
+							return { path: screens.admit({ ...ticket, paused: null }), watchId };
+						}
+						if (retryOf !== undefined) throw replaced();
+						return screens.change(thing, at, async () => {
+							const run = kept.value.value;
+							const open = run && !ENDED.has(run.state) ? run : undefined;
+							if (open && (!open.binding || open.sending || open.resumingSince)) throw changing();
+							const paused = await controlAttempt(at.profile, at.cli, open);
+							const now = await checked(ctx, open, at);
+							if (now.binding !== binding || now.resource !== resource) throw changing();
+							return { path: screens.admit({ ...ticket, paused }) };
+						});
 					});
-					if (!ticket) return { url: null };
-					const { url } = await signIns.urlToken({ signIn: person.signIn, path: ticket.path }, ctx);
-					return control ? { url } : { url, watchId: ticket.watchId };
+					if (!admission) return { url: null };
+					const { path } = admission;
+					try {
+						const { url } = await signIns.urlToken({ signIn, path }, ctx);
+						return "watchId" in admission ? { url, watchId: admission.watchId } : { url };
+					} catch (error) {
+						screens.cancel(path);
+						throw error;
+					}
 				},
 			};
 		},

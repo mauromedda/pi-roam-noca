@@ -54,6 +54,29 @@ function label(value: unknown) {
 	return value;
 }
 
+/** v0.0.2 cmd/task.go:runTaskList and internal/harnesscli:{ActiveTask,normalizeNativeTask}.
+ * No pagination. Never infer idle from a missing array, an unfamiliar state or two active rows. */
+export async function activeTask({ sandbox }: Pick<Profile, "sandbox">, cli: Cli) {
+	const list = decode(await cli(["task", "list", sandbox]));
+	if (Object.keys(list).length !== 1 || !Array.isArray(list.tasks)) throw cliFailure();
+	const ids = new Set<string>();
+	let active: { task: string; state: string } | undefined;
+	for (const row of list.tasks) {
+		if (!record(row)) throw cliFailure();
+		const task = label(row.task_id);
+		const state = label(row.state);
+		if (ids.has(task)) throw cliFailure();
+		ids.add(task);
+		if (["completed", "stopped", "failed"].includes(state)) continue;
+		// isActiveTaskState excludes the older stopped representation, not an ordinary pause.
+		if (state === "paused" && typeof row.reason === "string" && row.reason.trim().toLowerCase() === "stopped")
+			continue;
+		if (active) throw cliFailure();
+		active = { task, state };
+	}
+	return active;
+}
+
 /** The first planned step that isn't done, with its place: what NOCA works on. */
 function currentStep({ plan, steps }: Record<string, unknown>) {
 	if (!record(plan) || !Array.isArray(plan.steps)) return undefined;
@@ -168,8 +191,10 @@ function desktop({ os, kind, created_at }: Row): Desktop {
 	return { created, system: platform === "linux" ? "Linux" : "?", live: false };
 }
 export async function desktopOf({ vm, sandbox }: Profile, cli: Cli) {
-	const row = (await list(cli, "vm")).get(vm);
+	const rows = await list(cli, "vm");
+	const row = rows.get(vm);
 	if (row?.linked_sandbox !== sandbox || row.status !== "ready") return;
+	for (const other of rows.values()) if (other !== row && other.linked_sandbox === sandbox) return;
 	const info = desktop(row);
 	return info.created && info.system !== "?" ? info : undefined;
 }
@@ -244,7 +269,11 @@ export const replaced = () =>
 export async function identity(profile: Profile, cli: Cli) {
 	const [object, desktop] = await Promise.all([verify(profile, cli), desktopOf(profile, cli)]);
 	if (!desktop) throw replaced();
-	return { desktop, binding: JSON.stringify([object, profile.vm, desktop.created, desktop.system, desktop.live]) };
+	return {
+		object,
+		desktop,
+		binding: JSON.stringify([object, profile.vm, desktop.created, desktop.system, desktop.live]),
+	};
 }
 
 export async function services({ vm }: Profile, cli: Cli): Promise<Report> {

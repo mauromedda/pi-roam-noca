@@ -2,19 +2,23 @@
 // (`openScreen`) and gets a single-use address signed in for that path only. The ticket says whether they may only
 // watch: `RfbRelay` enforces it. A socket ends as soon as they may not manage the target, or use its machine, any more.
 import { randomBytes } from "node:crypto";
-import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Ctx, contribute, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { Machines } from "@earendil-works/pi-roam/v1/environments";
 import { abortWhenLost, Http, Things, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { identity } from "./cli.ts";
+import { identity, type Reading } from "./cli.ts";
 import {
 	SCREEN_AUTH,
 	SCREEN_FORBIDDEN,
 	SCREEN_GONE,
 	SCREEN_TRANSPORT,
 	SCREEN_UNAVAILABLE,
+	START_CHECK_MS,
 	Target,
 } from "./contract.ts";
+import { accountId, changing, controlAttempt } from "./handoff.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { nocaPlugin } from "./plugin.ts";
 import { Presence } from "./presence.ts";
 import { PRESENCE } from "./presence-wire.ts";
@@ -27,40 +31,166 @@ const TICKET_MS = 60_000;
 const RECHECK_MS = 15_000;
 const OPEN_MAX = 4; // per target
 const BEHIND_MAX = 32 * 1_048_576; // a page this far behind is dropped, not buffered
-type Ticket = Where & { binding: string; control: boolean; person: string; until: number };
+const LEASE_MS = 15 * 60_000;
+type DesktopKey = { resource: string; object: string };
+type Ticket = Where &
+	DesktopKey & {
+		binding: string;
+		control: boolean;
+		paused: string | null;
+		person: string;
+		signIn: string;
+		until: number;
+	};
+type Channel = { ticket: Ticket; close: () => void };
+const inUse = () =>
+	invalid("args", "Release desktop control before continuing", { message: handoffMessages.message("inUse") });
 
+/** A single server owns all grants. No queued mutation: a conflict must come back for a fresh decision.
+ * The VM rather than the target or sandbox owns the input line, even while the pair is being replaced. */
 export class Screens {
 	readonly presence = new Presence();
 	readonly #tickets = new Map<string, Ticket>();
-	readonly #open = new Map<string, Set<{ binding: string; close: () => void }>>();
+	readonly #open = new Set<Channel>();
+	readonly #writing = new Map<string, string>();
+	readonly #unsafe = new Set<string>();
+	// A successful `task list` may still be empty while a launcher is starting or its receipt was lost.
+	readonly #launching = new Map<string, { resource: string; until: number }>();
+	#infrastructure = false;
+	#targets = 0;
+
+	#expire() {
+		const now = Date.now();
+		for (const [id, ticket] of this.#tickets) if (ticket.until <= now) this.#tickets.delete(id);
+		for (const [thing, attempt] of this.#launching) if (attempt.until <= now) this.#launching.delete(thing);
+		for (const { ticket, close } of this.#open) if (ticket.control && ticket.until <= now) close();
+	}
+
+	#retire(matches: (ticket: Ticket) => boolean) {
+		for (const [id, ticket] of this.#tickets) if (matches(ticket)) this.#tickets.delete(id);
+		for (const { ticket, close } of this.#open) if (matches(ticket)) close();
+	}
+
+	/** Status can notice a change made outside Pi. Never keep driving against a contradictory reading. */
+	observe({ resource }: DesktopKey, task: string, seen: Reading) {
+		if (["completed", "failed", "stopped"].includes(seen.state)) return;
+		const paused = seen.state === "paused" && !seen.question && !seen.recovery && !seen.runner;
+		this.#retire((ticket) => ticket.control && ticket.resource === resource && (!paused || ticket.paused !== task));
+	}
+
 	/** Invalidate even unused tickets. An open control channel must never outlive its binding. */
-	drop(thing: string, keep?: string) {
-		for (const [id, ticket] of this.#tickets)
-			if (ticket.thing === thing && ticket.binding !== keep) this.#tickets.delete(id);
-		for (const active of this.#open.get(thing) ?? []) if (active.binding !== keep) active.close();
+	drop(thing: string, keep?: string, resource?: string) {
+		this.#retire(
+			(ticket) =>
+				(ticket.thing === thing &&
+					(ticket.binding !== keep || (resource !== undefined && ticket.resource !== resource))) ||
+				(ticket.resource === resource && ticket.binding !== keep),
+		);
+	}
+
+	/** Called only by the confirmed lifecycle path. Unknown Pi/SSH machine aliases are possible, so
+	 * require a quiet server during this bounded operation; unrelated task reads still proceed. */
+	async withInfrastructure<T>(_machine: string, operation: () => Promise<T>): Promise<T> {
+		this.#expire();
+		if (this.#infrastructure || this.#targets || this.#open.size || this.#tickets.size || this.#launching.size)
+			throw invalid("args", "Close desktop views and wait for pending changes", {
+				message: handoffMessages.message("viewers"),
+			});
+		this.#infrastructure = true;
+		try {
+			return await operation();
+		} finally {
+			this.#infrastructure = false;
+		}
+	}
+
+	setUnsafe(object: string, unsafe: boolean) {
+		if (unsafe) {
+			this.#unsafe.add(object);
+			this.#retire((ticket) => ticket.object === object);
+		} else this.#unsafe.delete(object);
+	}
+
+	async withTarget<T>(operation: () => Promise<T>): Promise<T> {
+		if (this.#infrastructure) throw changing();
+		this.#targets++;
+		try {
+			return await operation();
+		} finally {
+			this.#targets--;
+		}
+	}
+
+	launch(thing: string, resource: string) {
+		this.#launching.set(thing, { resource, until: Date.now() + START_CHECK_MS });
+	}
+	observed(thing: string) {
+		this.#launching.delete(thing);
+	}
+
+	/** Inside a single follower.inTurn for this target. Nested receipts and retries share its line. */
+	async change<T>(thing: string, { resource, object }: DesktopKey, operation: () => Promise<T>): Promise<T> {
+		this.#expire();
+		if (this.#unsafe.has(object)) throw changing();
+		const held = this.#writing.get(resource);
+		if (held === thing) return operation();
+		if (held) throw changing();
+		for (const [other, attempt] of this.#launching)
+			if (other !== thing && attempt.resource === resource) throw changing();
+		for (const ticket of this.#tickets.values()) if (ticket.resource === resource && ticket.control) throw inUse();
+		for (const { ticket } of this.#open) if (ticket.resource === resource && ticket.control) throw inUse();
+		this.#writing.set(resource, thing);
+		try {
+			return await this.withTarget(operation);
+		} finally {
+			this.#writing.delete(resource);
+		}
 	}
 
 	admit(ticket: Omit<Ticket, "until">) {
-		const now = Date.now();
-		for (const [id, { until }] of this.#tickets) if (until < now) this.#tickets.delete(id);
+		this.#expire();
+		if (this.#infrastructure || this.#unsafe.has(ticket.object)) throw changing();
+		if (ticket.control && (this.#writing.get(ticket.resource) !== ticket.thing || this.#launching.has(ticket.thing)))
+			throw changing();
 		const id = randomBytes(24).toString("base64url");
-		this.#tickets.set(id, { ...ticket, until: now + TICKET_MS });
+		this.#tickets.set(id, { ...ticket, until: Date.now() + TICKET_MS });
 		return `${PATH}/${id}`;
 	}
-	take(id: string) {
+	cancel(path: string) {
+		this.#tickets.delete(path.slice(PATH.length + 1));
+	}
+	take(id: string, principal: Ctx["principal"]) {
 		const ticket = this.#tickets.get(id);
 		this.#tickets.delete(id);
-		return ticket && ticket.until >= Date.now() ? ticket : undefined;
+		if (
+			!ticket ||
+			ticket.until <= Date.now() ||
+			principal?.kind !== "person" ||
+			principal.person !== ticket.person ||
+			principal.signIn !== ticket.signIn
+		)
+			return;
+		return ticket;
 	}
-	enter(thing: string, binding: string, close: () => void) {
-		const open = this.#open.get(thing) ?? new Set();
-		if (open.size >= OPEN_MAX) return;
-		const active = { binding, close };
-		open.add(active);
-		this.#open.set(thing, open);
-		return () => {
-			open.delete(active);
-			if (!open.size) this.#open.delete(thing);
+	enter(ticket: Ticket, close: () => void) {
+		this.#expire();
+		if (this.#infrastructure || ticket.until <= Date.now() || this.#unsafe.has(ticket.object)) return;
+		let count = 0;
+		for (const other of this.#open) {
+			if (other.ticket.thing === ticket.thing) count++;
+			if (ticket.control && other.ticket.control && ticket.resource === other.ticket.resource) return;
+		}
+		if (count >= OPEN_MAX) return;
+		const active = { ticket, close };
+		this.#open.add(active);
+		const expiry = ticket.control ? setTimeout(close, LEASE_MS).unref() : undefined;
+		if (ticket.control) ticket.until = Date.now() + LEASE_MS;
+		return {
+			controls: () => ticket.control && this.#open.has(active) && ticket.until > Date.now(),
+			leave: () => {
+				clearTimeout(expiry);
+				this.#open.delete(active);
+			},
 		};
 	}
 }
@@ -92,31 +222,34 @@ export function serveScreens(host: FacetHost<PiRoamPrincipal>, screens: Screens)
 }
 
 async function show(socket: WebSocketHandle, screens: Screens, id: string, tools: Tools, ctx: Ctx) {
-	const ticket = screens.take(id);
-	const person = ctx.principal;
-	if (
-		!ticket ||
-		person?.kind !== "person" ||
-		typeof person.signIn !== "string" ||
-		person.person !== ticket.person ||
-		typeof person.name !== "string"
-	)
+	const ticket = screens.take(id, ctx.principal);
+	if (!ticket || ctx.principal?.kind !== "person" || typeof ctx.principal.name !== "string")
 		return socket.close(SCREEN_GONE, "gone");
-	const name = person.name;
+	const name = ctx.principal.name;
 	const lost = new AbortController();
 	const ends: (() => void)[] = [];
 	let pipe: Pipe | undefined;
+	let relay: RfbRelay | undefined;
 	let over = false;
 	const finish = (code: number, why: string) => {
 		if (over) return;
 		over = true;
-		pipe?.close();
+		try {
+			relay?.release();
+		} catch {
+			/* The VM may already have disconnected. */
+		}
+		try {
+			pipe?.close();
+		} catch {
+			/* Still retire the lease and its holds. */
+		}
 		for (const end of ends.splice(0)) end();
 		socket.close(code, why);
 	};
-	const leave = screens.enter(ticket.thing, ticket.binding, () => finish(SCREEN_FORBIDDEN, "changed"));
-	if (!leave) return finish(SCREEN_UNAVAILABLE, "busy");
-	ends.push(leave);
+	const channel = screens.enter(ticket, () => finish(SCREEN_FORBIDDEN, "changed"));
+	if (!channel) return finish(SCREEN_UNAVAILABLE, "busy");
+	ends.push(channel.leave);
 	/** Undone when the screen ends, or at once where it ended while something was still opening. */
 	const undo = (end: () => void) => {
 		if (over) end();
@@ -131,11 +264,40 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 		if (!target.openScreen) return finish(SCREEN_FORBIDDEN, "forbidden");
 		lost.signal.addEventListener("abort", () => finish(SCREEN_FORBIDDEN, "forbidden"), { once: true });
 		abortWhenLost(target, "openScreen", lost, ctx);
+		// Like Pi's terminal attachment, follow machine Use continuously. A dedicated SSH key
+		// is governed by the target hold alone, never by the selected fallback machine.
+		if (!ticket.own) {
+			const machines = await ctx.get(Machines, { workspace: ticket.workspace });
+			undo(() => machines.release());
+			if (over) return;
+			abortWhenLost(machines, "machines", lost, ctx);
+			const watch = await machines.machines.watch(ctx);
+			undo(() => void watch.stop());
+			const allowed = (value: typeof watch.value) =>
+				value.rows.some((row) => row.machine === ticket.profile.machine && row.access === "use");
+			if (!allowed(watch.value) || over) return finish(SCREEN_FORBIDDEN, "forbidden");
+			watch.start(async (call) => {
+				if (call.kind === "failed" || !allowed(call.value)) lost.abort();
+			});
+			void watch.closed.then((end) => {
+				if (end.kind !== "stopped") lost.abort();
+			});
+		}
+		const cli = (args: string[], program?: "python3") => runAt(tools, ticket, args, ctx, program);
 		const valid = async () => {
-			const live = await identity(ticket.profile, (args) => runAt(tools, ticket, args, ctx));
-			return live.desktop.live && live.binding === ticket.binding;
+			const [live, account] = await Promise.all([identity(ticket.profile, cli), accountId(cli)]);
+			return (
+				live.desktop.live &&
+				live.binding === ticket.binding &&
+				ticket.resource === JSON.stringify([account, ticket.profile.vm])
+			);
 		};
 		if (!(await valid()) || over) return finish(SCREEN_FORBIDDEN, "changed");
+		if (ticket.control) {
+			const paused = await controlAttempt(ticket.profile, cli);
+			if (paused !== ticket.paused || !(await valid())) return finish(SCREEN_FORBIDDEN, "changed");
+		}
+		if (over) return;
 		let checking = false;
 		const recheck = setInterval(async () => {
 			if (checking) return finish(SCREEN_FORBIDDEN, "timeout");
@@ -148,9 +310,9 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 		if (!vm) return finish(SCREEN_UNAVAILABLE, "no screen");
 		if (over) return;
 		const early: Uint8Array[] = [];
-		const relay = new RfbRelay({
+		relay = new RfbRelay({
 			password: vm.password,
-			control: ticket.control,
+			control: () => !over && !lost.signal.aborted && socket.readyState === socket.OPEN && channel.controls(),
 			toVm: (bytes) => (pipe ? pipe.write(bytes) : early.push(bytes)),
 			toPage: (bytes) => {
 				if (over) return;
@@ -173,16 +335,13 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 				if (peer && text.startsWith(PRESENCE)) return peer.read(text);
 				return finish(SCREEN_UNAVAILABLE, "protocol");
 			}
-			relay.fromPage(bytes);
-			if (over || peer || !relay.connected) return;
-			peer = screens.presence.connect(
-				{ ...ticket, resource: JSON.stringify([ticket.thing, ticket.binding]), name },
-				(frame) => {
-					if (over || socket.readyState !== socket.OPEN) return;
-					if (socket.bufferedAmount > BEHIND_MAX) return finish(SCREEN_UNAVAILABLE, "behind");
-					socket.send(frame, { binary: false });
-				},
-			);
+			relay?.fromPage(bytes);
+			if (over || peer || !relay?.connected) return;
+			peer = screens.presence.connect({ ...ticket, name }, (frame) => {
+				if (over || socket.readyState !== socket.OPEN) return;
+				if (socket.bufferedAmount > BEHIND_MAX) return finish(SCREEN_UNAVAILABLE, "behind");
+				socket.send(frame, { binary: false });
+			});
 			undo(peer.close);
 		});
 		const opened = await pipeAt(
@@ -190,7 +349,7 @@ async function show(socket: WebSocketHandle, screens: Screens, id: string, tools
 			ticket,
 			vm.host,
 			vm.port,
-			{ data: (bytes) => relay.fromVm(bytes), end: () => finish(SCREEN_TRANSPORT, "ended") },
+			{ data: (bytes) => relay?.fromVm(bytes), end: () => finish(SCREEN_TRANSPORT, "ended") },
 			ctx,
 		);
 		if (over) return opened.close();

@@ -5,13 +5,13 @@ import { type RelayEnd, RfbRelay, vncResponse } from "../rfb.ts";
 import { Screens, screenOf } from "../screens.ts";
 
 const VERSION = Buffer.from("RFB 003.008\n");
-function relay(control: boolean) {
+function relay(control: boolean | (() => boolean)) {
 	const vm: Buffer[] = [];
 	const page: Buffer[] = [];
 	const ends: RelayEnd[] = [];
 	const at = new RfbRelay({
 		password: "secret-long",
-		control,
+		control: typeof control === "function" ? control : () => control,
 		toVm: (b) => vm.push(Buffer.from(b)),
 		toPage: (b) => page.push(Buffer.from(b)),
 		end: (why) => ends.push(why),
@@ -19,7 +19,7 @@ function relay(control: boolean) {
 	const drain = (from: Buffer[]) => Buffer.concat(from.splice(0));
 	return { at, ends, vm: () => drain(vm), page: () => drain(page) };
 }
-function opened(control: boolean) {
+function opened(control: boolean | (() => boolean)) {
 	const r = relay(control);
 	r.at.fromVm(VERSION);
 	r.at.fromVm(Uint8Array.of(2, 1, 2));
@@ -99,23 +99,129 @@ it("turns pasted text into keys: characters, line breaks and tabs, without a fin
 	assert.ok(pause(0x61) < pause(0xe8));
 });
 
+it("checks each event separately and releases only forwarded keys and drag on retirement", () => {
+	let remaining = 2;
+	const r = opened(() => --remaining >= 0);
+	r.vm();
+	const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 97]);
+	const drag = Buffer.from([5, 1, 0, 3, 0, 4]);
+	r.at.fromPage(Buffer.concat([key, drag, key, key, drag]));
+	assert.deepEqual(r.vm(), Buffer.concat([key, drag]));
+	r.at.release();
+	r.at.release();
+	remaining = 1;
+	r.at.fromPage(key);
+	assert.deepEqual(r.vm(), Buffer.from([4, 0, 0, 0, 0, 0, 0, 97, 5, 0, 0, 3, 0, 4]));
+});
+
+const ticket = (thing: string, resource: string, control = false) =>
+	({ thing, resource, object: "box", binding: "a", control, person: "first", signIn: "browser" }) as Parameters<
+		Screens["admit"]
+	>[0];
+const principal = { kind: "person", person: "first", signIn: "browser" } as never;
+const token = (path: string) => path.split("/").at(-1)!;
+
 it("retires only the changed desktop's live sockets and outstanding tickets", () => {
 	const screens = new Screens();
-	const id = screens
-		.admit({ thing: "first", binding: "a" } as never)
-		.split("/")
-		.at(-1)!;
+	const first = ticket("first", "1");
+	const id = token(screens.admit(first));
 	const closed: string[] = [];
-	const leave = screens.enter("first", "a", () => {
-		closed.push("first");
-		leave!();
-	});
-	screens.enter("second", "a", () => closed.push("second"));
-	screens.drop("first", "a");
+	const enter = (thing: string, resource: string) => {
+		const open = screens.take(token(screens.admit(ticket(thing, resource))), principal)!;
+		const channel = screens.enter(open, () => {
+			closed.push(thing);
+			channel!.leave();
+		});
+	};
+	enter("first", "1");
+	enter("alias", "1");
+	enter("second", "2");
+	screens.drop("first", "a", "1");
 	assert.deepEqual(closed, []);
-	screens.drop("first", "b");
-	assert.equal(screens.take(id), undefined);
-	assert.deepEqual(closed, ["first"]);
+	screens.drop("first", "b", "1");
+	assert.equal(screens.take(id, principal), undefined);
+	assert.deepEqual(closed, ["first", "alias"]);
 	screens.drop("second");
-	assert.deepEqual(closed, ["first", "second"]);
+	assert.deepEqual(closed, ["first", "alias", "second"]);
+});
+
+it("excludes aliases from grant through expiry, before and after the single-use ticket opens", async (t) => {
+	const screens = new Screens();
+	let now = 0;
+	t.mock.method(Date, "now", () => now);
+	const first = ticket("first", "host1/vm1", true);
+	const other = ticket("second", "host1/vm1", true);
+	const grant = (at: typeof first) => screens.change(at.thing, at, async () => token(screens.admit(at)));
+	const late = await grant(first);
+	assert.equal(screens.take(late, { kind: "person", person: "first", signIn: "other" } as never), undefined);
+	assert.equal(screens.take(late, principal), undefined);
+	const unsigned = await screens.change(first.thing, first, async () => screens.admit(first));
+	screens.cancel(unsigned);
+	assert.equal(screens.take(token(unsigned), principal), undefined);
+	const pending = await grant(first);
+	await assert.rejects(grant(first));
+	await assert.rejects(grant(other));
+	await assert.rejects(
+		screens.change(other.thing, other, async () => assert.fail("mutation during a grant")),
+		/control/,
+	);
+	assert.equal(new Screens().take(pending, principal), undefined, "a restart cannot restore a grant");
+	now = 60_001;
+	assert.equal(screens.take(pending, principal), undefined);
+	const id = await grant(other);
+	const connection = screens.enter(screens.take(id, principal)!, () => connection!.leave())!;
+	assert.equal(screens.take(id, principal), undefined);
+	await assert.rejects(grant(first));
+	assert.equal(connection.controls(), true);
+	const otherHost = ticket("third", "host2/vm1", true);
+	const independent = screens.enter(screens.take(await grant(otherHost), principal)!, () => independent!.leave())!;
+	connection.leave();
+	const replacement = screens.enter(screens.take(await grant(first), principal)!, () => replacement!.leave())!;
+	assert.equal(connection.controls(), false);
+	assert.equal(replacement.controls(), true);
+	screens.observe(other, "different", { state: "running", hadInput: false });
+	assert.equal(replacement.controls(), false);
+	assert.equal(independent.controls(), true);
+	now += 15 * 60_000;
+	assert.equal(independent.controls(), false);
+	await grant(otherHost);
+});
+
+it("keeps four views per target and refuses infrastructure changes while any view or mutation is pending", async () => {
+	const screens = new Screens();
+	const a = ticket("one", "one");
+	const work = async () => 1;
+	const change = () => screens.withInfrastructure("another-machine", work);
+	const pending = screens.admit(a);
+	await assert.rejects(change());
+	screens.take(token(pending), principal);
+	const watch = (at = a) => screens.enter(screens.take(token(screens.admit(at)), principal)!, () => {});
+	const views = Array.from({ length: 4 }, () => watch()!);
+	for (const view of views) assert.equal(view.controls(), false);
+	assert.equal(watch(), undefined);
+	const alias = watch(ticket("two", "one"))!;
+	for (const view of views) view.leave();
+	await assert.rejects(change());
+	alias.leave();
+	await screens.withInfrastructure("one", async () => {
+		await assert.rejects(change());
+		await assert.rejects(screens.withTarget(work));
+		await assert.rejects(screens.change(a.thing, a, work));
+		assert.throws(() => screens.admit(a));
+	});
+	const slow = Promise.withResolvers<void>();
+	const writing = screens.change(a.thing, a, () => slow.promise);
+	await assert.rejects(change());
+	await assert.rejects(screens.change("alias", a, work));
+	slow.resolve();
+	await writing;
+	screens.launch(a.thing, a.resource);
+	await assert.rejects(change());
+	await assert.rejects(screens.change("alias", a, work));
+	screens.observed(a.thing);
+	screens.setUnsafe(a.object, true);
+	await assert.rejects(screens.change(a.thing, a, work));
+	assert.throws(() => screens.admit(a));
+	screens.setUnsafe(a.object, false);
+	assert.equal(await change(), 1);
 });

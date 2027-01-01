@@ -22,7 +22,7 @@ function join(rooms: Presence, name: string, changes: Partial<typeof view> = {})
 }
 
 it("exposes no presence until both RFB handshakes are complete", () => {
-	const relay = new RfbRelay({ password: "test", toPage() {}, toVm() {}, control: false, end() {} });
+	const relay = new RfbRelay({ password: "test", toPage() {}, toVm() {}, control: () => false, end() {} });
 	const version = Buffer.from("RFB 003.008\n");
 	relay.fromVm(Buffer.concat([version, Uint8Array.of(1, 1, 0, 0, 0, 0)]));
 	relay.fromPage(Buffer.concat([version, Uint8Array.of(1)]));

@@ -32,7 +32,9 @@ const TEXT_MAX = 1_048_576;
 // Each step is recorded before its answer goes out, so a reply that comes back at once meets the next step.
 export class RfbRelay {
 	readonly #password: string;
-	readonly #control: boolean;
+	readonly #control: () => boolean;
+	readonly #held = new Map<number, Buffer>();
+	#drag?: Buffer;
 	readonly #toVm: Out;
 	readonly #toPage: Out;
 	readonly #end: (why: RelayEnd) => void;
@@ -41,12 +43,28 @@ export class RfbRelay {
 	#vmStep: "version" | "types" | "challenge" | "result" | "open" | "ended" = "version";
 	#pageStep: "waiting" | "version" | "type" | "init" | "open" | "ended" = "waiting";
 
-	constructor(at: { password: string; control: boolean; toVm: Out; toPage: Out; end: (why: RelayEnd) => void }) {
+	constructor(at: { password: string; control: () => boolean; toVm: Out; toPage: Out; end: (why: RelayEnd) => void }) {
 		this.#password = at.password;
 		this.#control = at.control;
 		this.#toVm = at.toVm;
 		this.#toPage = at.toPage;
 		this.#end = at.end;
+	}
+
+	/** Retire input first. Release only keys and buttons we actually forwarded, never queued page data. */
+	release() {
+		this.#pageStep = this.#vmStep = "ended";
+		this.#page = Buffer.alloc(0);
+		for (const down of this.#held.values()) {
+			down[1] = 0;
+			this.#toVm(down);
+		}
+		this.#held.clear();
+		if (this.#drag) {
+			this.#drag[1] = 0;
+			this.#toVm(this.#drag);
+			this.#drag = undefined;
+		}
 	}
 
 	#fail(why: RelayEnd) {
@@ -185,9 +203,22 @@ export class RfbRelay {
 				head.writeUInt16BE(kept.length, 2);
 				return Buffer.concat([head, ...kept]);
 			}
-			case 4:
+			case 4: {
+				if (!this.#control()) return;
+				const key = message.readUInt32BE(4);
+				if (message[1]) {
+					if (this.#held.size >= 256 && !this.#held.has(key)) {
+						this.#fail("protocol");
+						return;
+					}
+					this.#held.set(key, Buffer.from(message));
+				} else this.#held.delete(key);
+				return message;
+			}
 			case 5:
-				return this.#control ? message : undefined;
+				if (!this.#control()) return;
+				this.#drag = message[1] ? Buffer.from(message) : undefined;
+				return message;
 			default:
 				// Clipboard, power and screen size: NOCA's tasks rely on the size staying as it is.
 				return undefined;

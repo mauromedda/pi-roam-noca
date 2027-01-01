@@ -19,6 +19,7 @@ import {
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { type Question, type Run, START_CHECK_MS, type Target } from "./contract.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { PauseIcon, ResumeIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import styles from "./target.module.css";
@@ -479,6 +480,7 @@ export function TaskActions({
 	const action = useAction(held);
 	const manage = held.can.manage;
 	const use = held.can.use;
+	const { t: handoff } = useMessages(handoffMessages);
 	const calls: Record<Act, ((ctx: Context) => Promise<unknown>) | undefined> = {
 		pause: codex ? undefined : manage && ((ctx) => manage.pause({ task }, ctx)),
 		resume: manage && ((ctx) => manage.resume({ task }, ctx)),
@@ -534,6 +536,7 @@ export function TaskActions({
 	};
 	return (
 		<>
+			{manage && does.includes("resume") && !codex && <p className={styles.meta}>{handoff("pausedNote")}</p>}
 			<div className={styles.actions}>{does.map(act)}</div>
 			<ErrorLine text={action.error} />
 		</>

@@ -33,6 +33,7 @@ import { useState } from "react";
 import { LiveCard, NewsBody, Pending } from "./chat.tsx";
 import { ConnectionSection } from "./connection.tsx";
 import { hostLabel, LIVE_TOOL, NocaNews, type Report, Target, TargetView } from "./contract.ts";
+import { handoffMessages } from "./handoff-messages.ts";
 import { NewTarget } from "./make.tsx";
 import { messages } from "./messages.ts";
 import { Progress, SessionDesktop } from "./pane.tsx";
@@ -78,6 +79,7 @@ export default defineFacet((_host, self) => {
 	]);
 	self.contribute(Translations, [
 		...messages.translations,
+		...handoffMessages.translations,
 		...paneMessages.translations,
 		...phoneMessages.translations,
 		...presenceMessages.translations,
